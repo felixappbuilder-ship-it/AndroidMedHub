@@ -465,10 +465,58 @@ public class DocumentCanvasView extends View {
         isDrawingStroke = false;
     }
 
+    /**
+     * Called by Android when this View leaves the window — which RecyclerView
+     * does for BOTH temporary detach (scrolled off, cached, kept alive for a
+     * future re-attach without rebinding) and permanent recycling.
+     *
+     * Therefore this method must NEVER call {@link #unbind()}: doing so would
+     * cancel in-flight renders and release bitmap leases / engine references
+     * for a page that may be reattached without going through
+     * onBindViewHolder(), leaving a permanently blank page.
+     *
+     * Permanent resource release happens deterministically in
+     * PdfPageAdapter.onViewRecycled() / onFailedToRecycleView(), which call
+     * unbind(). Here we only stop transient work: animations and debounced
+     * tile scheduling. If a detached view is later reattached still bound to
+     * its engine but missing its base bitmap (e.g. the pool evicted it while
+     * detached), onAttachedToWindow() re-requests the render so the page is
+     * always recoverable independently of view lifetime.
+     */
     @Override
     protected void onDetachedFromWindow() {
+        // Stop transient work but PRESERVE the page binding.
+        removeCallbacks(debouncedTileRunnable);
+        if (zoomAnimator != null) {
+            zoomAnimator.cancel();
+            zoomAnimator = null;
+        }
+        scroller.abortAnimation();
+        if (animatedDrawable != null
+                && Build.VERSION.SDK_INT >= Build.VERSION_CODES.P
+                && animatedDrawable instanceof AnimatedImageDrawable) {
+            ((AnimatedImageDrawable) animatedDrawable).stop();
+        }
         super.onDetachedFromWindow();
-        unbind();
+    }
+
+    @Override
+    protected void onAttachedToWindow() {
+        super.onAttachedToWindow();
+
+        // Re-attach after a temporary detach: the binding survived, so just
+        // resume transient visuals and self-heal a lost base bitmap.
+        if (animatedDrawable != null
+                && Build.VERSION.SDK_INT >= Build.VERSION_CODES.P
+                && animatedDrawable instanceof AnimatedImageDrawable) {
+            ((AnimatedImageDrawable) animatedDrawable).start();
+        }
+
+        if (!previewLocked && baseBitmapLease == null) {
+            if (pdfEngine != null) requestPdfBaseRender();
+            if (imageEngine != null) requestImageBaseRender();
+        }
+        invalidate();
     }
 
     // ── State Setters (Theme, Rotation, Zoom, Mode, Search) ──────────────────
