@@ -87,6 +87,7 @@ public class DocumentCanvasView extends View implements NestedScrollingChild2 {
     private static final float TILE_TRIGGER_ZOOM        = 1.35f;
     private static final float TILE_OVERSCAN_RATIO      = 0.22f;
     private static final long TILE_DEBOUNCE_MS          = 90L;
+    private static final int MAX_IMAGE_BASE_BITMAP_PX    = 2048;
     private static final float HANDLE_HIT_RADIUS_DP     = 22f;
     private static final float ERASER_RADIUS_DP         = 16f;
 
@@ -978,8 +979,8 @@ public class DocumentCanvasView extends View implements NestedScrollingChild2 {
         float rotH = Math.max(1f, getRotatedLogicalHeight());
         float targetScale = Math.min(1.0f, Math.max(fitScale, 1.0f));
         float maxSide = Math.max(rotW, rotH);
-        if (maxSide * targetScale > MAX_BASE_BITMAP_PX) {
-            targetScale = MAX_BASE_BITMAP_PX / maxSide;
+        if (maxSide * targetScale > MAX_IMAGE_BASE_BITMAP_PX) {
+            targetScale = MAX_IMAGE_BASE_BITMAP_PX / maxSide;
         }
 
         ImageDocumentEngine.RenderRequest req = new ImageDocumentEngine.RenderRequest.Builder()
