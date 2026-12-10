@@ -1631,10 +1631,24 @@ public class DocumentCanvasView extends View implements NestedScrollingChild2 {
         if (getWidth() == 0 || getHeight() == 0) return;
 
         if (selectionMagnifier == null) {
-            selectionMagnifier = new Magnifier(this);
-            selectionMagnifier.setSize(magnifierSizePx, magnifierSizePx);
-            selectionMagnifier.setZoom(MAGNIFIER_ZOOM);
+            try {
+                // NOTE: Magnifier.setSize(int, int) is @hide in AOSP — it is
+                // not part of the public SDK, so calling it fails to compile.
+                // The default-sized Magnifier (≈88dp) is used instead; only
+                // the zoom factor is customized. setZoom(float) is public
+                // API since 28.
+                selectionMagnifier = new Magnifier(this);
+                selectionMagnifier.setZoom(MAGNIFIER_ZOOM);
+            } catch (Throwable t) {
+                // Magnifier unavailable on this device (rare OEM edge cases).
+                // Fall back to existing selection behaviour without crashing.
+                selectionMagnifier = null;
+                return;
+            }
         }
+        // Conservative half-buffer for edge clamping. magnifierSizePx is
+        // larger than the platform default (120dp vs ~88dp), so this keeps
+        // the magnifier comfortably inside the view on every OEM.
         final float half  = magnifierSizePx / 2f;
         final float tx    = event.getX();
         final float ty    = event.getY() - magnifierFingerOffsetPx;
