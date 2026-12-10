@@ -637,9 +637,30 @@ public final class BitmapMemoryPool implements ComponentCallbacks2 {
         flushPool();
     }
 
+    /**
+     * Final teardown. Call this exactly once from the owning Activity's
+     * onDestroy(), AFTER unregisterComponentCallbacks(memoryPool).
+     *
+     * Semantically identical to clearAll(), but named for intent: nothing
+     * should touch this pool after shutdown() returns. Any bitmap still
+     * leased by a live View remains valid until its consumer releases it,
+     * and release() will safely recycle rather than pool it back in.
+     *
+     * Safe to call multiple times.
+     */
+    public void shutdown() {
+        clearAll();
+    }
+
     private void evictPoolToFitLocked(int targetMaxBytes) {
         int safeTarget = Math.max(0, targetMaxBytes);
-        Iterator<Map.Entry<Integer, Deque<Bitmap>>> it = sizeBuckets.entrySet().iterator();
+
+        // Iterate buckets from LARGEST to SMALLEST so we reclaim the most
+        // bytes per eviction. Previously this used sizeBuckets.entrySet(),
+        // which yields ascending order and would recycle many small bitmaps
+        // before freeing enough memory. descendingMap() inverts that.
+        Iterator<Map.Entry<Integer, Deque<Bitmap>>> it =
+                sizeBuckets.descendingMap().entrySet().iterator();
         while (currentPoolBytes > safeTarget && it.hasNext()) {
             Map.Entry<Integer, Deque<Bitmap>> entry = it.next();
             Deque<Bitmap> deque = entry.getValue();

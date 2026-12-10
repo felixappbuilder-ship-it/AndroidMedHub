@@ -1,0 +1,837 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>MedVix | Study Notes</title>
+
+<style>
+:root{
+  --ink:#0f172a;
+  --muted:#64748b;
+  --line:#e2e8f0;
+  --blue:#2563eb;
+  --pale:#eff6ff;
+  --paper:#ffffff;
+  --canvas:#ffffff;
+  --green:#16856b;
+}
+
+*{box-sizing:border-box}
+
+html,body{
+  margin:0;
+  padding:0;
+  background:#ffffff;
+  color:var(--ink);
+  font-family:Inter,Arial,sans-serif;
+  -webkit-print-color-adjust:exact;
+  print-color-adjust:exact;
+}
+
+.document{
+  width:210mm;
+  min-height:297mm;
+  margin:0 auto;
+  background:#ffffff;
+  padding:15mm 16mm 14mm;
+  position:relative;
+  isolation:isolate;
+  overflow:visible;
+  break-after:page;
+  page-break-after:always;
+}
+
+.document:last-child{
+  break-after:auto;
+  page-break-after:auto;
+}
+
+.document:after{
+  content:"MEDVIX";
+  position:fixed;
+  z-index:0;
+  left:50%;
+  top:48%;
+  transform:translate(-50%,-50%) rotate(-28deg);
+  font-size:58px;
+  letter-spacing:5px;
+  font-weight:900;
+  color:#2563eb;
+  opacity:.025;
+  pointer-events:none;
+}
+
+.document>*{
+  position:relative;
+  z-index:1;
+}
+
+.doc-header{
+  display:flex;
+  justify-content:space-between;
+  align-items:center;
+  border-bottom:1px solid var(--line);
+  padding-bottom:7mm;
+  gap:12px;
+}
+
+.doc-brand{
+  display:flex;
+  align-items:center;
+  gap:10px;
+}
+
+.doc-brand img{
+  width:46px;
+  height:46px;
+  object-fit:contain;
+}
+
+.doc-brand-name{
+  font-size:21px;
+  font-weight:900;
+  letter-spacing:-.7px;
+  color:var(--ink);
+}
+
+.doc-motto{
+  font-size:6.5px;
+  letter-spacing:.6px;
+  color:var(--muted);
+  font-weight:850;
+  margin-top:4px;
+}
+
+.doc-label{
+  font-size:7px;
+  letter-spacing:1px;
+  font-weight:900;
+  color:#475569;
+  border:1px solid var(--line);
+  border-radius:4px;
+  padding:7px 9px;
+  white-space:nowrap;
+  text-transform:uppercase;
+}
+
+.cover-area{
+  padding:11mm 0 8mm;
+  border-bottom:1px solid var(--line);
+}
+
+.eyebrow{
+  font-size:8px;
+  letter-spacing:1.5px;
+  color:var(--blue);
+  font-weight:900;
+  text-transform:uppercase;
+}
+
+.note-title{
+  font-size:28px;
+  line-height:1.14;
+  letter-spacing:-.9px;
+  margin:8px 0 7px;
+  color:var(--ink);
+}
+
+.subtitle{
+  font-size:10px;
+  color:var(--muted);
+  line-height:1.6;
+}
+
+.meta{
+  display:grid;
+  grid-template-columns:repeat(3,1fr);
+  gap:8px;
+  margin:6mm 0;
+}
+
+.meta-item{
+  border:1px solid var(--line);
+  border-radius:5px;
+  padding:9px;
+  background:#ffffff;
+}
+
+.meta-item label{
+  display:block;
+  font-size:7px;
+  color:var(--muted);
+  font-weight:850;
+  letter-spacing:.8px;
+  text-transform:uppercase;
+}
+
+.meta-item div{
+  font-size:9px;
+  font-weight:750;
+  margin-top:5px;
+  color:var(--ink);
+}
+
+.learning-box{
+  background:var(--pale);
+  border:1px solid #bfdbfe;
+  border-left:4px solid var(--blue);
+  border-radius:5px;
+  padding:10px 12px;
+  margin:5mm 0 7mm;
+  break-inside:avoid;
+}
+
+.learning-box h3{
+  font-size:8px;
+  letter-spacing:.8px;
+  text-transform:uppercase;
+  color:#1d4ed8;
+  margin:0 0 6px;
+}
+
+.learning-box .objectives-body{
+  font-size:9px;
+  line-height:1.65;
+  color:#334155;
+}
+
+.learning-box ul{
+  margin:0;
+  padding-left:16px;
+}
+
+.learning-box li{
+  margin:0 0 2px;
+}
+
+.content{
+  min-height:80mm;
+  font-size:10px;
+  line-height:1.72;
+  color:#263548;
+  overflow-wrap:anywhere;
+}
+
+.content h2{
+  font-size:16px;
+  line-height:1.25;
+  letter-spacing:-.3px;
+  color:#0f172a;
+  margin:8mm 0 3mm;
+  padding-bottom:2mm;
+  border-bottom:1px solid var(--line);
+  break-after:avoid;
+  page-break-after:avoid;
+}
+
+.content h2:first-child{
+  margin-top:2mm;
+}
+
+.content h3{
+  font-size:12px;
+  line-height:1.35;
+  color:#1d4ed8;
+  margin:5mm 0 2mm;
+  break-after:avoid;
+  page-break-after:avoid;
+}
+
+.content p{
+  margin:0 0 3mm;
+}
+
+.content ul,
+.content ol{
+  padding-left:19px;
+  margin:2mm 0 4mm;
+}
+
+.content li{
+  padding-left:2px;
+  margin:0 0 1.5mm;
+}
+
+.content blockquote{
+  margin:4mm 0;
+  padding:3mm 4mm;
+  border-left:3px solid var(--blue);
+  background:#f8fafc;
+  color:#475569;
+  border-radius:0 5px 5px 0;
+  break-inside:avoid;
+}
+
+.content table{
+  width:100%;
+  border-collapse:collapse;
+  margin:4mm 0;
+  font-size:8.5px;
+  break-inside:avoid;
+}
+
+.content th{
+  background:#eff6ff;
+  color:#1d4ed8;
+  text-align:left;
+  font-weight:850;
+}
+
+.content td,
+.content th{
+  border:1px solid var(--line);
+  padding:7px;
+  vertical-align:top;
+}
+
+.content img{
+  max-width:100%;
+  max-height:110mm;
+  height:auto;
+  display:block;
+  margin:4mm auto;
+  border:1px solid var(--line);
+  border-radius:5px;
+  padding:4px;
+  background:#ffffff;
+  break-inside:avoid;
+}
+
+.callout{
+  border:1px solid #bfdbfe;
+  border-left:4px solid var(--blue);
+  background:#eff6ff;
+  border-radius:5px;
+  padding:10px 12px;
+  margin:4mm 0;
+  break-inside:avoid;
+}
+
+.callout strong{
+  display:block;
+  color:#1d4ed8;
+  font-size:8px;
+  letter-spacing:.8px;
+  text-transform:uppercase;
+  margin-bottom:4px;
+}
+
+.callout p{
+  font-size:9px;
+  line-height:1.6;
+  margin:0;
+  color:#334155;
+}
+
+.high-yield{
+  border:1px solid var(--line);
+  background:#f8fafc;
+  border-radius:5px;
+  padding:10px 12px;
+  margin:4mm 0;
+  break-inside:avoid;
+}
+
+.high-yield strong{
+  font-size:8px;
+  letter-spacing:.8px;
+  text-transform:uppercase;
+  color:#334155;
+  display:block;
+  margin-bottom:4px;
+}
+
+.high-yield ul{
+  margin:0;
+  padding-left:17px;
+}
+
+.doc-footer{
+  display:flex;
+  justify-content:space-between;
+  align-items:center;
+  border-top:1px solid var(--line);
+  padding-top:4mm;
+  margin-top:10mm;
+  font-size:7px;
+  color:var(--muted);
+  break-inside:avoid;
+}
+
+.doc-footer b{
+  color:var(--blue);
+}
+
+/* FINAL MEDVIX BRAND PAGE */
+
+.medvix-end-page{
+  display:flex;
+  flex-direction:column;
+  height:297mm;
+  overflow:hidden;
+}
+
+.end-hero{
+  margin-top:14mm;
+  padding:12mm 12mm;
+  border:1px solid var(--line);
+  background:#f8fafc;
+  border-radius:8px;
+}
+
+.end-hero h1{
+  font-size:28px;
+  line-height:1.13;
+  letter-spacing:-.8px;
+  margin:10px 0;
+  color:#0f172a;
+}
+
+.end-hero p{
+  font-size:10px;
+  line-height:1.7;
+  color:#475569;
+  margin:0;
+}
+
+.end-section-title{
+  margin:9mm 0 5mm;
+  font-size:8px;
+  font-weight:900;
+  letter-spacing:1px;
+  color:#334155;
+}
+
+.end-features{
+  display:grid;
+  grid-template-columns:1fr 1fr;
+  gap:16px 14px;
+}
+
+.end-feature{
+  display:flex;
+  gap:10px;
+  align-items:flex-start;
+}
+
+.end-icon{
+  width:27px;
+  height:27px;
+  flex-shrink:0;
+  display:grid;
+  place-items:center;
+  border-radius:5px;
+  background:#eff6ff;
+  color:#2563eb;
+  font-weight:900;
+}
+
+.end-feature strong{
+  display:block;
+  font-size:9px;
+  color:#0f172a;
+}
+
+.end-feature p{
+  font-size:8px;
+  line-height:1.55;
+  color:#64748b;
+  margin:4px 0 0;
+}
+
+.end-cta{
+  margin-top:10mm;
+  padding:11px 13px;
+  background:#eff6ff;
+  border:1px solid #bfdbfe;
+  border-left:4px solid #2563eb;
+  border-radius:6px;
+  display:flex;
+  justify-content:space-between;
+  align-items:center;
+  gap:12px;
+}
+
+.end-cta h2{
+  font-size:12px;
+  margin:0 0 5px;
+  color:#1e3a8a;
+}
+
+.end-cta p{
+  font-size:8px;
+  color:#475569;
+  margin:0;
+  line-height:1.5;
+}
+
+.end-cta a{
+  flex-shrink:0;
+  padding:10px 13px;
+  border-radius:5px;
+  background:#2563eb;
+  color:#ffffff;
+  text-decoration:none;
+  font-size:8px;
+  font-weight:900;
+  letter-spacing:.5px;
+}
+
+.end-brand-message{
+  text-align:center;
+  margin-top:auto;
+  padding-top:8mm;
+  padding-bottom:4mm;
+}
+
+.end-brand-message h2{
+  font-size:27px;
+  font-weight:900;
+  letter-spacing:-1px;
+  margin:0;
+  color:#0f172a;
+}
+
+.end-brand-message p{
+  font-size:7px;
+  font-weight:900;
+  letter-spacing:1px;
+  color:#64748b;
+  margin:5px 0;
+}
+
+.end-brand-message a{
+  color:#2563eb;
+  font-size:9px;
+  font-weight:800;
+  text-decoration:none;
+}
+
+@page{
+  size:A4;
+  margin:0;
+}
+</style>
+</head>
+
+<body>
+
+<!-- PRIMARY STUDY NOTES DOCUMENT -->
+<article class="document" id="noteDocument">
+
+  <div class="doc-header">
+    <div class="doc-brand">
+      <img class="docLogo" src="file:///android_res/drawable/logo512_512.png" alt="MedVix logo">
+      <div>
+        <div class="doc-brand-name">MedVix</div>
+        <div class="doc-motto">LEARN. PRACTICE. CONNECT. GROW. ACHIEVE.</div>
+      </div>
+    </div>
+    <div class="doc-label" id="docTagLabel">STUDY NOTES</div>
+  </div>
+
+  <section class="cover-area">
+    <div class="eyebrow" id="eyebrowText">Medical sciences · Learning notes</div>
+    <h1 class="note-title" id="titleText">Study Notes</h1>
+    <div class="subtitle" id="subtitleText"></div>
+  </section>
+
+  <div class="meta">
+    <div class="meta-item">
+      <label>Subject</label>
+      <div id="subjectMeta">—</div>
+    </div>
+
+    <div class="meta-item">
+      <label>Topic</label>
+      <div id="topicMeta">—</div>
+    </div>
+
+    <div class="meta-item">
+      <label id="thirdMetaLabel">Prepared by</label>
+      <div id="authorMeta">MedVix learner</div>
+    </div>
+  </div>
+
+  <section class="learning-box" id="learningBox">
+    <h3>Learning objectives</h3>
+    <div class="objectives-body" id="objectivesBody"></div>
+  </section>
+
+  <section class="content" id="content"></section>
+
+  <div class="doc-footer">
+    <span>Prepared with <b>MedVix</b></span>
+    <span id="footerCenter">Learn. Practice. Connect. Grow. Achieve.</span>
+    <span>app.medvix.co.ke</span>
+  </div>
+
+</article>
+
+<!-- FINAL MEDVIX BRANDING PAGE -->
+<section class="document medvix-end-page">
+
+  <div class="doc-header">
+    <div class="doc-brand">
+      <img class="docLogo" src="file:///android_res/drawable/logo512_512.png" alt="MedVix logo">
+      <div>
+        <div class="doc-brand-name">MedVix</div>
+        <div class="doc-motto">LEARN. PRACTICE. CONNECT. GROW. ACHIEVE.</div>
+      </div>
+    </div>
+    <div class="doc-label">KEEP LEARNING</div>
+  </div>
+
+  <div class="end-hero">
+    <div class="eyebrow">YOUR JOURNEY TO EXCELLENCE</div>
+
+    <h1>
+      Learn today.<br>
+      Make a difference tomorrow.
+    </h1>
+
+    <p>
+      Medical knowledge grows through curiosity, consistent practice
+      and the commitment to keep improving. Let MedVix support every
+      step of your learning journey.
+    </p>
+  </div>
+
+  <div class="end-section-title">
+    EVERYTHING YOU NEED TO LEARN BETTER
+  </div>
+
+  <div class="end-features">
+
+    <div class="end-feature">
+      <div class="end-icon">▤</div>
+      <div>
+        <strong>Medical Study Resources</strong>
+        <p>Access organised notes, textbooks and learning materials.</p>
+      </div>
+    </div>
+
+    <div class="end-feature">
+      <div class="end-icon">✓</div>
+      <div>
+        <strong>Practice Questions</strong>
+        <p>Test your knowledge and prepare for medical examinations.</p>
+      </div>
+    </div>
+
+    <div class="end-feature">
+      <div class="end-icon">✦</div>
+      <div>
+        <strong>AI Study Support</strong>
+        <p>Explore difficult concepts and strengthen understanding.</p>
+      </div>
+    </div>
+
+    <div class="end-feature">
+      <div class="end-icon">↗</div>
+      <div>
+        <strong>Performance Insights</strong>
+        <p>Identify learning gaps and monitor your progress.</p>
+      </div>
+    </div>
+
+    <div class="end-feature">
+      <div class="end-icon">◎</div>
+      <div>
+        <strong>Interactive Learning</strong>
+        <p>Make revision more engaging and effective.</p>
+      </div>
+    </div>
+
+    <div class="end-feature">
+      <div class="end-icon">⌁</div>
+      <div>
+        <strong>Learn Anywhere</strong>
+        <p>Continue studying with convenient revision tools.</p>
+      </div>
+    </div>
+
+  </div>
+
+  <div class="end-cta">
+    <div>
+      <h2>Make every study session count.</h2>
+      <p>
+        Discover a smarter way to learn, practise and grow
+        with MedVix.
+      </p>
+    </div>
+
+    <a href="https://app.medvix.co.ke/">
+      EXPLORE MEDVIX ↗
+    </a>
+  </div>
+
+  <div class="end-brand-message">
+    <h2>MedVix</h2>
+    <p>LEARN. PRACTICE. CONNECT. GROW. ACHIEVE.</p>
+    <a href="https://app.medvix.co.ke/">app.medvix.co.ke</a>
+  </div>
+
+  <div class="doc-footer">
+    <span>Prepared with <b>MedVix</b></span>
+    <span>Learn. Practice. Connect. Grow. Achieve.</span>
+    <span>app.medvix.co.ke</span>
+  </div>
+
+</section>
+
+<script>
+(function () {
+  function escapeHtml(value) {
+    if (value === null || value === undefined) return "";
+    return String(value)
+      .replace(/&/g, "&amp;")
+      .replace(/</g, "&lt;")
+      .replace(/>/g, "&gt;")
+      .replace(/"/g, "&quot;")
+      .replace(/'/g, "&#39;");
+  }
+
+  function renderSectionsHtml(sections) {
+    if (!Array.isArray(sections) || sections.length === 0) return "";
+    var html = [];
+
+    sections.forEach(function (sec) {
+      if (!sec || typeof sec !== "object") return;
+
+      if (sec.heading) {
+        html.push("<h2>" + escapeHtml(sec.heading) + "</h2>");
+      }
+      if (sec.subheading) {
+        html.push("<h3>" + escapeHtml(sec.subheading) + "</h3>");
+      }
+      if (sec.bodyHtml) {
+        html.push(String(sec.bodyHtml));
+      } else if (sec.body) {
+        html.push("<p>" + escapeHtml(sec.body) + "</p>");
+      }
+      if (Array.isArray(sec.paragraphs)) {
+        sec.paragraphs.forEach(function (p) {
+          if (p) html.push("<p>" + escapeHtml(p) + "</p>");
+        });
+      }
+      if (Array.isArray(sec.bullets) && sec.bullets.length > 0) {
+        html.push("<ul>");
+        sec.bullets.forEach(function (b) {
+          if (b) html.push("<li>" + escapeHtml(b) + "</li>");
+        });
+        html.push("</ul>");
+      }
+      if (sec.callout && (sec.callout.title || sec.callout.text)) {
+        html.push(
+          '<div class="callout">' +
+            "<strong>" + escapeHtml(sec.callout.title || "Key concept") + "</strong>" +
+            "<p>" + escapeHtml(sec.callout.text || "") + "</p>" +
+          "</div>"
+        );
+      }
+      if (Array.isArray(sec.highYield) && sec.highYield.length > 0) {
+        html.push('<div class="high-yield"><strong>High-yield revision</strong><ul>');
+        sec.highYield.forEach(function (item) {
+          if (item) html.push("<li>" + escapeHtml(item) + "</li>");
+        });
+        html.push("</ul></div>");
+      }
+      if (sec.image) {
+        html.push(
+          '<img src="' + escapeHtml(sec.image) + '" alt="' + escapeHtml(sec.imageAlt || "Study diagram") + '">'
+        );
+      }
+    });
+
+    return html.join("\n");
+  }
+
+  window.hydrateStudyNotes = function (payload) {
+    if (!payload || typeof payload !== "object") return;
+
+    if (payload.docTag) {
+      document.getElementById("docTagLabel").textContent = payload.docTag;
+    }
+    if (payload.eyebrow) {
+      document.getElementById("eyebrowText").textContent = payload.eyebrow;
+    }
+    if (payload.title) {
+      document.getElementById("titleText").textContent = payload.title;
+      document.title = "MedVix | " + payload.title;
+    }
+
+    var subtitleEl = document.getElementById("subtitleText");
+    if (payload.subtitle) {
+      subtitleEl.textContent = payload.subtitle;
+      subtitleEl.style.display = "block";
+    } else {
+      subtitleEl.style.display = "none";
+    }
+
+    document.getElementById("subjectMeta").textContent = payload.subject || "—";
+    document.getElementById("topicMeta").textContent = payload.topic || "—";
+
+    var authorText = (payload.author || "").trim();
+    var dateText = (payload.date || "").trim();
+    if (authorText && dateText) {
+      document.getElementById("authorMeta").textContent = authorText + " · " + dateText;
+    } else if (authorText) {
+      document.getElementById("authorMeta").textContent = authorText;
+    } else if (dateText) {
+      document.getElementById("thirdMetaLabel").textContent = "Date";
+      document.getElementById("authorMeta").textContent = dateText;
+    } else {
+      document.getElementById("authorMeta").textContent = "MedVix learner";
+    }
+
+    if (dateText) {
+      document.getElementById("footerCenter").textContent = "Generated on " + dateText;
+    }
+
+    var learningBox = document.getElementById("learningBox");
+    var objectivesBody = document.getElementById("objectivesBody");
+    if (Array.isArray(payload.objectives) && payload.objectives.length > 0) {
+      learningBox.style.display = "block";
+      if (payload.objectives.length === 1) {
+        objectivesBody.innerHTML = "<p style='margin:0'>" + escapeHtml(payload.objectives[0]) + "</p>";
+      } else {
+        objectivesBody.innerHTML =
+          "<ul>" +
+          payload.objectives.map(function (o) { return "<li>" + escapeHtml(o) + "</li>"; }).join("") +
+          "</ul>";
+      }
+    } else if (typeof payload.objectives === "string" && payload.objectives.trim()) {
+      learningBox.style.display = "block";
+      objectivesBody.textContent = payload.objectives.trim();
+    } else {
+      learningBox.style.display = "none";
+    }
+
+    var contentEl = document.getElementById("content");
+    if (payload.contentHtml) {
+      contentEl.innerHTML = payload.contentHtml;
+    } else if (Array.isArray(payload.sections)) {
+      contentEl.innerHTML = renderSectionsHtml(payload.sections);
+    }
+  };
+
+  window.appendContent = function (sectionsOrHtml) {
+    var contentEl = document.getElementById("content");
+    if (typeof sectionsOrHtml === "string") {
+      contentEl.insertAdjacentHTML("beforeend", sectionsOrHtml);
+    } else if (Array.isArray(sectionsOrHtml)) {
+      contentEl.insertAdjacentHTML("beforeend", renderSectionsHtml(sectionsOrHtml));
+    }
+  };
+
+  if (window.__INITIAL_PAYLOAD__) {
+    window.hydrateStudyNotes(window.__INITIAL_PAYLOAD__);
+  }
+})();
+</script>
+
+</body>
+</html>

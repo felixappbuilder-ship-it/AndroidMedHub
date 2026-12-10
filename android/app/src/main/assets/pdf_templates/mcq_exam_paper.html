@@ -1,0 +1,1175 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>MedVix | MCQ Examination Paper</title>
+<style>
+  :root{
+    --navy:#0f172a;
+    --navy-2:#334155;
+    --cyan:#2563eb;
+    --cyan-soft:#eff6ff;
+    --ink:#0f172a;
+    --muted:#64748b;
+    --line:#e2e8f0;
+    --paper:#ffffff;
+    --green:#16856b;
+  }
+
+  *{box-sizing:border-box}
+
+  html,body{
+    margin:0;
+    padding:0;
+    background:#ffffff;
+    color:var(--ink);
+    font-family:Inter, ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+    -webkit-print-color-adjust:exact;
+    print-color-adjust:exact;
+  }
+
+  a{color:inherit}
+
+  .pages{
+    padding:0;
+    margin:0;
+  }
+
+  .sheet{
+    position:relative;
+    isolation:isolate;
+    overflow:hidden;
+    width:210mm;
+    height:297mm;
+    min-height:297mm;
+    margin:0 auto;
+    padding:15mm 16mm 17mm;
+    background:var(--paper);
+    display:flex;
+    flex-direction:column;
+    break-after:page;
+    page-break-after:always;
+  }
+
+  .sheet:last-child{
+    break-after:auto;
+    page-break-after:auto;
+  }
+
+  .sheet > *{
+    position:relative;
+    z-index:1;
+  }
+
+  /* Cover Page */
+  .cover{
+    padding:9mm 14mm 9mm;
+  }
+
+  .brand-row{
+    display:flex;
+    align-items:center;
+    justify-content:space-between;
+    gap:16px;
+  }
+
+  .brand{
+    display:flex;
+    align-items:center;
+    gap:11px;
+  }
+
+  .brand-symbol{
+    display:block;
+    width:46px;
+    height:46px;
+    object-fit:contain;
+    border-radius:8px;
+    background:#ffffff;
+  }
+
+  .brand-name{
+    font-size:22px;
+    line-height:1;
+    font-weight:900;
+    letter-spacing:-1px;
+    color:#0f172a;
+  }
+
+  .brand-motto{
+    margin-top:5px;
+    color:#64748b;
+    font-size:7px;
+    font-weight:800;
+    letter-spacing:.7px;
+  }
+
+  .document-tag{
+    color:#475569;
+    background:#f1f5f9;
+    border:1px solid #e2e8f0;
+    border-radius:999px;
+    padding:6px 10px;
+    font-size:8px;
+    font-weight:800;
+    letter-spacing:1.1px;
+    white-space:nowrap;
+  }
+
+  .cover-hero{
+    margin-top:10mm;
+    padding:0 0 5mm;
+    border-bottom:1px solid var(--line);
+    position:relative;
+  }
+
+  .eyebrow{
+    color:#2563eb;
+    font-size:8px;
+    font-weight:900;
+    letter-spacing:1.5px;
+    text-transform:uppercase;
+  }
+
+  h1{
+    margin:7px 0 5px;
+    color:#0f172a;
+    font-size:26px;
+    line-height:1.08;
+    letter-spacing:-1px;
+    max-width:145mm;
+  }
+
+  .subtitle{
+    font-size:10px;
+    color:#65778c;
+    line-height:1.45;
+    max-width:130mm;
+  }
+
+  .chip-row{
+    display:flex;
+    flex-wrap:wrap;
+    align-items:center;
+    gap:7px;
+    margin-top:9px;
+  }
+
+  .exam-chip{
+    display:inline-flex;
+    align-items:center;
+    gap:7px;
+    background:#eff6ff;
+    color:#1d4ed8;
+    border:1px solid #dbeafe;
+    padding:6px 9px;
+    border-radius:6px;
+    font-size:8px;
+    font-weight:900;
+    letter-spacing:1px;
+  }
+
+  .exam-chip:before{
+    content:"";
+    width:6px;
+    height:6px;
+    border-radius:50%;
+    background:#2563eb;
+  }
+
+  .cover-exam-code{
+    display:inline-block;
+    padding:5px 8px;
+    border:1px solid #dbeafe;
+    border-radius:4px;
+    background:#f8fbff;
+    color:#64748b;
+    font-size:8px;
+    font-weight:800;
+    letter-spacing:.6px;
+  }
+
+  .cover-exam-code strong{
+    color:#1d4ed8;
+    font-size:9px;
+    letter-spacing:1px;
+  }
+
+  .meta-grid{
+    display:grid;
+    grid-template-columns:repeat(4,1fr);
+    gap:7px;
+    margin:5mm 0 4mm;
+  }
+
+  .meta-card{
+    background:#ffffff;
+    border:1px solid #e2e8f0;
+    border-radius:6px;
+    padding:8px 9px;
+  }
+
+  .meta-card .label{
+    font-size:7px;
+    color:#77889a;
+    font-weight:800;
+    letter-spacing:1px;
+    text-transform:uppercase;
+  }
+
+  .meta-card .value{
+    margin-top:4px;
+    font-size:12px;
+    color:#0f172a;
+    font-weight:850;
+  }
+
+  .meta-card .sub{
+    margin-top:2px;
+    font-size:8px;
+    color:#718197;
+  }
+
+  .answer-download{
+    display:flex;
+    align-items:center;
+    justify-content:space-between;
+    gap:14px;
+    background:#eff6ff;
+    color:#0f172a;
+    border:1.5px solid #93c5fd;
+    border-left:5px solid #2563eb;
+    border-radius:7px;
+    padding:10px 13px;
+    min-height:56px;
+    text-decoration:none;
+  }
+
+  .answer-download strong{
+    display:block;
+    font-size:12.5px;
+    letter-spacing:.15px;
+    color:#1d4ed8;
+  }
+
+  .answer-download small{
+    display:block;
+    margin-top:3px;
+    font-size:8.5px;
+    line-height:1.35;
+    color:#475569;
+    font-weight:600;
+  }
+
+  .download-icon{
+    flex:0 0 32px;
+    width:32px;
+    height:32px;
+    border-radius:6px;
+    background:#2563eb;
+    display:grid;
+    place-items:center;
+    color:#ffffff;
+    font-size:18px;
+    font-weight:900;
+  }
+
+  .candidate-box{
+    border:1px solid #e2e8f0;
+    border-radius:10px;
+    padding:9px 11px;
+    margin:4mm 0;
+  }
+
+  .section-heading{
+    font-size:8px;
+    font-weight:900;
+    color:#0f172a;
+    letter-spacing:1px;
+    text-transform:uppercase;
+  }
+
+  .candidate-fields{
+    display:grid;
+    grid-template-columns:1.3fr 1fr;
+    gap:10px 15px;
+    margin-top:8px;
+  }
+
+  .field{
+    min-height:22px;
+    border-bottom:1px solid #aebdcb;
+    display:flex;
+    align-items:flex-end;
+    justify-content:space-between;
+    gap:8px;
+    padding-bottom:2px;
+  }
+
+  .field span{
+    font-size:8px;
+    color:#6c7d90;
+    background:#ffffff;
+    padding-right:4px;
+  }
+
+  .field strong{
+    font-size:8.5px;
+    color:#0f172a;
+    font-weight:750;
+  }
+
+  .instructions{
+    display:grid;
+    grid-template-columns:1fr 1fr;
+    gap:12px;
+    margin-bottom:3mm;
+  }
+
+  .instruction-list{
+    margin:6px 0 0;
+    padding-left:14px;
+    color:#53667c;
+    font-size:8px;
+    line-height:1.45;
+  }
+
+  .motto-strip{
+    margin-top:auto;
+    padding-top:5mm;
+    border-top:1px solid var(--line);
+    display:flex;
+    align-items:center;
+    justify-content:space-between;
+    gap:12px;
+  }
+
+  .motto-strip strong{
+    font-size:9px;
+    color:#334155;
+    letter-spacing:.45px;
+  }
+
+  .motto-strip a{
+    font-size:8px;
+    color:#2563eb;
+    font-weight:800;
+    text-decoration:none;
+    white-space:nowrap;
+  }
+
+  /* Question Pages */
+  .question-sheet{
+    padding:13mm 16mm 15mm;
+  }
+
+  .question-sheet::before{
+    content:"";
+    position:absolute;
+    z-index:0;
+    left:50%;
+    top:48%;
+    width:78mm;
+    height:78mm;
+    transform:translate(-50%,-50%) rotate(-10deg);
+    background:url("file:///android_res/drawable/logo512_512.png") center/contain no-repeat;
+    opacity:.035;
+    pointer-events:none;
+  }
+
+  .question-sheet::after{
+    content:"JOIN MEDVIX FOR SMART LEARNING";
+    position:absolute;
+    z-index:0;
+    left:50%;
+    top:58%;
+    transform:translate(-50%,-50%) rotate(-34deg);
+    color:#2563eb;
+    opacity:.035;
+    font-size:13px;
+    font-weight:900;
+    letter-spacing:3px;
+    white-space:nowrap;
+    pointer-events:none;
+  }
+
+  .running-head{
+    display:flex;
+    justify-content:space-between;
+    align-items:center;
+    gap:15px;
+    padding-bottom:9px;
+    border-bottom:1px solid #cbd5e1;
+  }
+
+  .running-head .left{
+    font-size:10px;
+    font-weight:900;
+    color:#334155;
+    letter-spacing:.8px;
+  }
+
+  .running-head .right{
+    font-size:9px;
+    color:#718197;
+    font-weight:800;
+    text-align:right;
+  }
+
+  .running-head .right .exam-code{
+    display:block;
+    margin-top:4px;
+    color:#2563eb;
+    font-size:9px;
+    font-weight:900;
+    letter-spacing:.55px;
+  }
+
+  .question-intro{
+    display:flex;
+    justify-content:space-between;
+    align-items:flex-end;
+    gap:12px;
+    margin:6mm 0 5mm;
+  }
+
+  .question-intro h2{
+    margin:0;
+    color:#0f172a;
+    font-size:18px;
+    letter-spacing:-.4px;
+  }
+
+  .question-intro p{
+    margin:4px 0 0;
+    color:#6c7d90;
+    font-size:9px;
+  }
+
+  .section-pill{
+    background:#f1f5f9;
+    color:#475569;
+    border:1px solid #e2e8f0;
+    border-radius:4px;
+    padding:6px 9px;
+    font-size:8px;
+    font-weight:900;
+    letter-spacing:.8px;
+    white-space:nowrap;
+  }
+
+  .question{
+    margin:0 0 6mm;
+    break-inside:avoid;
+    page-break-inside:avoid;
+  }
+
+  .q-top{
+    display:flex;
+    align-items:flex-start;
+    gap:10px;
+  }
+
+  .q-number{
+    flex:0 0 27px;
+    width:27px;
+    height:27px;
+    background:#eff6ff;
+    color:#1d4ed8;
+    border:1px solid #bfdbfe;
+    border-radius:5px;
+    display:grid;
+    place-items:center;
+    font-size:11px;
+    font-weight:900;
+  }
+
+  .q-content{
+    flex:1;
+    min-width:0;
+  }
+
+  .q-text{
+    font-size:10.5px;
+    line-height:1.62;
+    color:#20334a;
+    font-weight:650;
+  }
+
+  .marks{
+    float:right;
+    margin-left:10px;
+    color:#7a8999;
+    font-size:9px;
+    font-weight:800;
+    white-space:nowrap;
+  }
+
+  .options{
+    display:grid;
+    grid-template-columns:1fr 1fr;
+    gap:6px 15px;
+    margin:8px 0 0 37px;
+  }
+
+  .option{
+    display:flex;
+    align-items:flex-start;
+    gap:8px;
+    color:#506176;
+    font-size:9.5px;
+    line-height:1.48;
+  }
+
+  .option-letter{
+    flex:0 0 18px;
+    width:18px;
+    height:18px;
+    border:1px solid #cbd5e1;
+    border-radius:4px;
+    display:grid;
+    place-items:center;
+    color:#475569;
+    font-size:8px;
+    font-weight:900;
+  }
+
+  .image-question{
+    margin:8px 0 0 37px;
+    border:1px solid #d8e3ed;
+    border-radius:8px;
+    padding:8px;
+    background:#fbfdff;
+  }
+
+  .image-label{
+    font-size:7.5px;
+    color:#7b8ca0;
+    font-weight:900;
+    letter-spacing:1px;
+    margin-bottom:6px;
+    text-transform:uppercase;
+  }
+
+  .q-diagram-img{
+    display:block;
+    max-width:100%;
+    max-height:58mm;
+    object-fit:contain;
+    margin:0 auto;
+    border-radius:5px;
+  }
+
+  .image-caption{
+    font-size:8px;
+    color:#7b8ca0;
+    margin-top:5px;
+  }
+
+  .footer{
+    margin-top:auto;
+    padding-top:8px;
+    border-top:1px solid #dce5ef;
+    display:flex;
+    align-items:center;
+    justify-content:space-between;
+    gap:12px;
+    color:#78899b;
+    font-size:8px;
+  }
+
+  .footer a{
+    color:#2563eb;
+    text-decoration:none;
+    font-weight:850;
+  }
+
+  .footer .page-no{
+    font-weight:900;
+    color:#4e6178;
+  }
+
+  .footer-brand{
+    display:flex;
+    align-items:center;
+    gap:5px;
+  }
+
+  .footer-dot{
+    width:5px;
+    height:5px;
+    background:#2563eb;
+    border-radius:50%;
+  }
+
+  /* Final Page */
+  .final-sheet{
+    padding:15mm 16mm 14mm;
+  }
+
+  .final-banner{
+    margin-top:16mm;
+    padding:14mm 13mm;
+    background:#f1f5f9;
+    color:#0f172a;
+    border:1px solid #e2e8f0;
+    border-radius:8px;
+    position:relative;
+    overflow:hidden;
+  }
+
+  .final-banner:after{
+    content:"M";
+    position:absolute;
+    right:10px;
+    bottom:-65px;
+    font-size:220px;
+    line-height:1;
+    color:#2563eb;
+    opacity:.035;
+    font-weight:950;
+    pointer-events:none;
+  }
+
+  .final-banner .eyebrow{
+    color:#2563eb;
+  }
+
+  .final-banner h2{
+    position:relative;
+    margin:10px 0 8px;
+    max-width:130mm;
+    font-size:28px;
+    line-height:1.15;
+    letter-spacing:-.8px;
+    color:#0f172a;
+  }
+
+  .final-banner p{
+    position:relative;
+    margin:0;
+    max-width:125mm;
+    color:#475569;
+    font-size:10.5px;
+    line-height:1.68;
+  }
+
+  .scheme-card{
+    margin:9mm 0 8mm;
+    background:#f8fafc;
+    border:1px solid #dbeafe;
+    border-radius:7px;
+    padding:15px;
+    display:flex;
+    align-items:center;
+    justify-content:space-between;
+    gap:16px;
+  }
+
+  .scheme-card h3{
+    margin:0;
+    color:#0f172a;
+    font-size:13.5px;
+  }
+
+  .scheme-card p{
+    margin:5px 0 0;
+    color:#6c7d90;
+    font-size:9px;
+    line-height:1.5;
+  }
+
+  .scheme-link{
+    flex:0 0 auto;
+    background:#2563eb;
+    color:#ffffff;
+    text-decoration:none;
+    border-radius:5px;
+    padding:10px 13px;
+    font-size:9px;
+    font-weight:950;
+    white-space:nowrap;
+  }
+
+  .features-title{
+    font-size:9.5px;
+    color:#0f172a;
+    font-weight:950;
+    letter-spacing:1.2px;
+    text-transform:uppercase;
+  }
+
+  .features{
+    display:grid;
+    grid-template-columns:1fr 1fr;
+    gap:10px;
+    margin-top:11px;
+  }
+
+  .feature{
+    display:flex;
+    gap:9px;
+    padding:10px;
+    border:1px solid var(--line);
+    border-radius:8px;
+  }
+
+  .feature-icon{
+    width:27px;
+    height:27px;
+    flex:0 0 27px;
+    background:#eff6ff;
+    color:#1d4ed8;
+    border-radius:5px;
+    display:grid;
+    place-items:center;
+    font-weight:900;
+  }
+
+  .feature strong{
+    display:block;
+    color:#243a53;
+    font-size:9.5px;
+  }
+
+  .feature span{
+    display:block;
+    margin-top:3px;
+    color:#718197;
+    font-size:8px;
+    line-height:1.5;
+  }
+
+  .join-row{
+    margin-top:auto;
+    padding-top:8mm;
+    border-top:1px solid var(--line);
+    display:flex;
+    align-items:center;
+    justify-content:space-between;
+    gap:15px;
+  }
+
+  .join-row strong{
+    display:block;
+    color:#0f172a;
+    font-size:14px;
+    letter-spacing:-.3px;
+  }
+
+  .join-row span{
+    display:block;
+    margin-top:4px;
+    color:#6c7d90;
+    font-size:9px;
+  }
+
+  .join-button{
+    background:#2563eb;
+    color:#ffffff;
+    text-decoration:none;
+    padding:11px 15px;
+    border-radius:5px;
+    font-size:9px;
+    font-weight:900;
+    white-space:nowrap;
+  }
+
+  .tiny-note{
+    margin-top:7px;
+    color:#98a5b3;
+    font-size:7px;
+    line-height:1.5;
+  }
+
+  @page{
+    size:A4;
+    margin:0;
+  }
+</style>
+</head>
+<body>
+
+<main class="pages" id="pages"></main>
+
+<script>
+(function () {
+  var LOGO_URI = "file:///android_res/drawable/logo512_512.png";
+  var SITE_URL = "https://app.medvix.co.ke/";
+  var currentPayload = null;
+
+  function esc(s) {
+    if (s === null || s === undefined) return "";
+    return String(s).replace(/[&<>"']/g, function (c) {
+      return {
+        "&": "&amp;",
+        "<": "&lt;",
+        ">": "&gt;",
+        "\"": "&quot;",
+        "'": "&#39;"
+      }[c];
+    });
+  }
+
+  function renderCandidateField(label, value) {
+    var trimmed = (value || "").trim();
+    return (
+      '<div class="field">' +
+        "<span>" + esc(label) + "</span>" +
+        (trimmed ? "<strong>" + esc(trimmed) + "</strong>" : "") +
+      "</div>"
+    );
+  }
+
+  function renderCover(cfg) {
+    var chipParts = [cfg.series];
+    if (cfg.academicYear) chipParts.push(cfg.academicYear);
+    var chipLabel = chipParts.filter(Boolean).join(" · ");
+
+    var titleHtml = cfg.title
+      ? esc(cfg.title).replace(/\n/g, "<br>")
+      : "Multiple-Choice<br>Question Paper";
+
+    var subtitleText = cfg.subtitle ||
+      "A structured assessment designed to test knowledge, clinical understanding and the application of core medical concepts.";
+
+    var eyebrowText = cfg.eyebrow || "Medical Sciences · Assessment Series";
+    var docTag = cfg.docTag || "EXAMINATION PAPER";
+    var optionLetters = cfg.optionLetters;
+    var optionRange = optionLetters.length > 1
+      ? optionLetters[0] + "–" + optionLetters[optionLetters.length - 1]
+      : optionLetters[0];
+    var optionSub = optionLetters.length === 5 ? "Five options each" : optionLetters.length + " options each";
+
+    var answerSheetHref = cfg.answerSheetUrl ||
+      ("https://app.medvix.co.ke/pdf-settings/?=examanswersheet" + encodeURIComponent(cfg.examCode));
+
+    return (
+      '<section class="sheet cover" id="cover">' +
+        '<div class="brand-row">' +
+          '<div class="brand">' +
+            '<img class="brand-symbol" src="' + LOGO_URI + '" alt="MedVix logo">' +
+            '<div>' +
+              '<div class="brand-name">MedVix</div>' +
+              '<div class="brand-motto">LEARN. PRACTICE. CONNECT. GROW. ACHIEVE.</div>' +
+            "</div>" +
+          "</div>" +
+          '<div class="document-tag">' + esc(docTag) + "</div>" +
+        "</div>" +
+        '<div class="cover-hero">' +
+          '<div class="eyebrow">' + esc(eyebrowText) + "</div>" +
+          "<h1>" + titleHtml + "</h1>" +
+          '<div class="subtitle">' + esc(subtitleText) + "</div>" +
+          '<div class="chip-row">' +
+            '<div class="exam-chip">' + esc(chipLabel.toUpperCase()) + "</div>" +
+            '<div class="cover-exam-code">EXAM CODE: <strong>' + esc(cfg.examCode) + "</strong></div>" +
+          "</div>" +
+        "</div>" +
+        '<div class="meta-grid">' +
+          '<div class="meta-card">' +
+            '<div class="label">Subject</div>' +
+            '<div class="value">' + esc(cfg.subject) + "</div>" +
+            '<div class="sub">' + esc(cfg.subjectSub || "Assessment") + "</div>" +
+          "</div>" +
+          '<div class="meta-card">' +
+            '<div class="label">Duration</div>' +
+            '<div class="value">' + esc(cfg.duration) + "</div>" +
+            '<div class="sub">' + esc(cfg.durationSub) + "</div>" +
+          "</div>" +
+          '<div class="meta-card">' +
+            '<div class="label">Questions</div>' +
+            '<div class="value">' + cfg.questions.length + " MCQs</div>" +
+            '<div class="sub">' + esc(optionSub) + "</div>" +
+          "</div>" +
+          '<div class="meta-card">' +
+            '<div class="label">Total marks</div>' +
+            '<div class="value">' + cfg.totalMarks + " marks</div>" +
+            '<div class="sub">' + esc(cfg.marksSub) + "</div>" +
+          "</div>" +
+        "</div>" +
+        '<a class="answer-download" href="' + esc(answerSheetHref) + '">' +
+          "<div>" +
+            "<strong>DOWNLOAD MCQ ANSWER SHEET</strong>" +
+            "<small>Get a separate answer sheet matched to this examination · one response space per question</small>" +
+          "</div>" +
+          '<div class="download-icon">↓</div>' +
+        "</a>" +
+        '<div class="candidate-box">' +
+          '<div class="section-heading">Candidate information</div>' +
+          '<div class="candidate-fields">' +
+            renderCandidateField("Student name", cfg.candidateName) +
+            renderCandidateField("Registration number", cfg.candidateReg) +
+            renderCandidateField("Institution / class", cfg.candidateClass) +
+            renderCandidateField("Date", cfg.date) +
+          "</div>" +
+        "</div>" +
+        '<div class="instructions">' +
+          "<div>" +
+            '<div class="section-heading">Examination instructions</div>' +
+            '<ol class="instruction-list">' +
+              "<li>Answer all questions.</li>" +
+              "<li>Select the single best answer from options " + esc(optionRange) + ".</li>" +
+              "<li>Each question carries one mark unless otherwise stated.</li>" +
+              "<li>Do not mark more than one option for a question.</li>" +
+            "</ol>" +
+          "</div>" +
+          "<div>" +
+            '<div class="section-heading">Before you begin</div>' +
+            '<ol class="instruction-list">' +
+              "<li>Read each question carefully.</li>" +
+              "<li>Manage your time throughout the examination.</li>" +
+              "<li>Use the separate answer sheet to record your responses.</li>" +
+              "<li>Review your answers before submission.</li>" +
+            "</ol>" +
+          "</div>" +
+        "</div>" +
+        '<div class="motto-strip">' +
+          "<strong>LEARN. PRACTICE. CONNECT. GROW. ACHIEVE.</strong>" +
+          '<a href="' + SITE_URL + '">app.medvix.co.ke</a>' +
+        "</div>" +
+      "</section>"
+    );
+  }
+
+  function renderQuestionBlock(q, fallbackNum, optionLetters) {
+    var num = q.number || fallbackNum;
+    var numStr = num < 10 ? "0" + num : String(num);
+    var marks = typeof q.marks === "number" ? q.marks : 1;
+    var marksText = marks === 1 ? "(1 mark)" : "(" + marks + " marks)";
+
+    var imageHtml = "";
+    if (q.image) {
+      var labelHtml = q.imageLabel
+        ? '<div class="image-label">' + esc(q.imageLabel) + "</div>"
+        : "";
+      var captionHtml = q.imageCaption
+        ? '<div class="image-caption">' + esc(q.imageCaption) + "</div>"
+        : "";
+      imageHtml =
+        '<div class="image-question">' +
+          labelHtml +
+          '<img class="q-diagram-img" src="' + esc(q.image) + '" alt="' + esc(q.imageAlt || "Question illustration") + '">' +
+          captionHtml +
+        "</div>";
+    }
+
+    var opts = Array.isArray(q.options) ? q.options : [];
+    var optionsHtml = opts.map(function (optText, idx) {
+      var letter = optionLetters[idx] || String.fromCharCode(65 + idx);
+      return (
+        '<div class="option">' +
+          '<span class="option-letter">' + esc(letter) + "</span>" +
+          "<span>" + esc(optText) + "</span>" +
+        "</div>"
+      );
+    }).join("");
+
+    return (
+      '<article class="question">' +
+        '<div class="q-top">' +
+          '<div class="q-number">' + esc(numStr) + "</div>" +
+          '<div class="q-content">' +
+            '<div class="q-text">' + esc(q.question || "") + ' <span class="marks">' + esc(marksText) + "</span></div>" +
+          "</div>" +
+        "</div>" +
+        imageHtml +
+        '<div class="options">' + optionsHtml + "</div>" +
+      "</article>"
+    );
+  }
+
+  function renderQuestionPage(group, groupIndex, pageNumber, totalPages, cfg) {
+    var isFirst = groupIndex === 0;
+    var firstQ = group.items[0].number || (group.startIndex + 1);
+    var lastQ = group.items[group.items.length - 1].number || (group.startIndex + group.items.length);
+    var rangeText = firstQ === lastQ ? "QUESTION " + firstQ : "QUESTIONS " + firstQ + "–" + lastQ;
+
+    var headingTitle = isFirst ? "Section A · Multiple-choice questions" : "Section A · Continued";
+    var headingSub = isFirst
+      ? "Choose the single best answer for each question."
+      : "Continue answering all questions on the separate answer sheet.";
+    var rightSub = isFirst
+      ? cfg.series.toUpperCase() + " · MULTIPLE-CHOICE QUESTIONS"
+      : cfg.series.toUpperCase() + " · CONTINUED";
+
+    var questionsHtml = group.items.map(function (q, idx) {
+      return renderQuestionBlock(q, group.startIndex + idx + 1, cfg.optionLetters);
+    }).join("");
+
+    return (
+      '<section class="sheet question-sheet">' +
+        '<div class="running-head">' +
+          '<div class="left">MEDVIX <span style="color:#2563eb">/</span> ' + esc(cfg.subject.toUpperCase()) + "</div>" +
+          '<div class="right">' + esc(rightSub) + '<span class="exam-code">EXAM CODE: ' + esc(cfg.examCode) + "</span></div>" +
+        "</div>" +
+        '<div class="question-intro">' +
+          "<div>" +
+            "<h2>" + headingTitle + "</h2>" +
+            "<p>" + headingSub + "</p>" +
+          "</div>" +
+          '<div class="section-pill">' + rangeText + "</div>" +
+        "</div>" +
+        questionsHtml +
+        '<div class="footer">' +
+          '<div class="footer-brand"><span class="footer-dot"></span><span>Powered by <strong>MedVix</strong></span></div>' +
+          '<a href="' + SITE_URL + '">app.medvix.co.ke</a>' +
+          '<div class="page-no">' + String(pageNumber).padStart(2, "0") + " / " + String(totalPages).padStart(2, "0") + "</div>" +
+        "</div>" +
+      "</section>"
+    );
+  }
+
+  function renderFinalPage(cfg) {
+    var schemeHref = cfg.markingSchemeUrl ||
+      ("https://app.medvix.co.ke/pdfsettings/?=examansers" + encodeURIComponent(cfg.examCode));
+
+    return (
+      '<section class="sheet final-sheet" id="final">' +
+        '<div class="brand-row">' +
+          '<div class="brand">' +
+            '<img class="brand-symbol" src="' + LOGO_URI + '" alt="MedVix logo">' +
+            '<div>' +
+              '<div class="brand-name">MedVix</div>' +
+              '<div class="brand-motto">LEARN. PRACTICE. CONNECT. GROW. ACHIEVE.</div>' +
+            "</div>" +
+          "</div>" +
+          '<div class="document-tag">KEEP LEARNING</div>' +
+        "</div>" +
+        '<div class="final-banner">' +
+          '<div class="eyebrow">Your learning does not end here</div>' +
+          "<h2>Finished the paper?<br>Now learn from every answer.</h2>" +
+          "<p>Review the correct answers, understand why they are correct, and identify the topics that deserve another look.</p>" +
+        "</div>" +
+        '<div class="scheme-card">' +
+          "<div>" +
+            "<h3>Download the marking scheme</h3>" +
+            "<p>Access the corresponding answer key and marking guide for this examination.</p>" +
+          "</div>" +
+          '<a class="scheme-link" href="' + esc(schemeHref) + '">GET MARKING SCHEME ↗</a>' +
+        "</div>" +
+        '<div class="features-title">Study smarter with MedVix</div>' +
+        '<div class="features">' +
+          '<div class="feature"><div class="feature-icon">✓</div><div><strong>MCQ practice</strong><span>Practise questions and test your understanding across medical subjects.</span></div></div>' +
+          '<div class="feature"><div class="feature-icon">▤</div><div><strong>Study resources</strong><span>Access organised notes, learning materials and revision resources.</span></div></div>' +
+          '<div class="feature"><div class="feature-icon">✦</div><div><strong>AI study support</strong><span>Get help understanding difficult concepts and planning revision.</span></div></div>' +
+          '<div class="feature"><div class="feature-icon">↗</div><div><strong>Performance insights</strong><span>Track progress, identify weak areas and focus your next study session.</span></div></div>' +
+          '<div class="feature"><div class="feature-icon">⌁</div><div><strong>Learn on the go</strong><span>Use available offline revision tools to keep learning wherever you are.</span></div></div>' +
+          '<div class="feature"><div class="feature-icon">◎</div><div><strong>Built for health sciences</strong><span>Learning and practice tools designed around medical education.</span></div></div>' +
+        "</div>" +
+        '<div class="join-row">' +
+          "<div>" +
+            "<strong>Make every study session count.</strong>" +
+            "<span>Learn. Practise. Improve. Achieve with MedVix.</span>" +
+          "</div>" +
+          '<a class="join-button" href="' + SITE_URL + '">EXPLORE MEDVIX ↗</a>' +
+        "</div>" +
+        '<div class="tiny-note">MedVix · Learn. Practice. Connect. Grow. Achieve. · app.medvix.co.ke · Exam Code: ' + esc(cfg.examCode) + "</div>" +
+      "</section>"
+    );
+  }
+
+  function estimateQuestionHeight(q) {
+    // Budget per A4 question page (~215mm usable body height)
+    var stemLines = Math.max(1, Math.ceil(String(q.question || "").length / 82));
+    var opts = Array.isArray(q.options) ? q.options : [];
+    var optRows = Math.ceil(opts.length / 2);
+    var longestOpt = opts.reduce(function (m, o) { return Math.max(m, String(o || "").length); }, 0);
+    var optRowHeight = longestOpt > 42 ? 12 : 8;
+
+    var heightMm = 8 + (stemLines * 4.8) + (optRows * optRowHeight) + 6;
+    if (q.image) {
+      heightMm += 68;
+    }
+    return heightMm;
+  }
+
+  function paginateQuestions(questions) {
+    var maxPageHeightMm = 208;
+    var groups = [];
+    var currentItems = [];
+    var currentStart = 0;
+    var usedMm = 0;
+
+    questions.forEach(function (q, idx) {
+      var qHeight = estimateQuestionHeight(q);
+      if (currentItems.length > 0 && (usedMm + qHeight > maxPageHeightMm)) {
+        groups.push({ startIndex: currentStart, items: currentItems });
+        currentItems = [q];
+        currentStart = idx;
+        usedMm = qHeight;
+      } else {
+        if (currentItems.length === 0) currentStart = idx;
+        currentItems.push(q);
+        usedMm += qHeight;
+      }
+    });
+
+    if (currentItems.length > 0) {
+      groups.push({ startIndex: currentStart, items: currentItems });
+    }
+    return groups;
+  }
+
+  window.hydrateExamPaper = function (payload) {
+    var data = payload && typeof payload === "object" ? payload : {};
+    currentPayload = data;
+
+    var questions = Array.isArray(data.questions) ? data.questions : [];
+    var totalMarks = typeof data.totalMarks === "number"
+      ? data.totalMarks
+      : questions.reduce(function (sum, q) { return sum + (typeof q.marks === "number" ? q.marks : 1); }, 0);
+
+    var cfg = {
+      docTag: data.docTag || "EXAMINATION PAPER",
+      eyebrow: data.eyebrow || "Medical Sciences · Assessment Series",
+      title: data.title || "",
+      subtitle: data.subtitle || "",
+      subject: String(data.subject || "").trim() || "Medical Sciences",
+      subjectSub: data.subjectSub || "",
+      series: String(data.series || "").trim() || "Continuous Assessment",
+      academicYear: data.academicYear || "",
+      examCode: String(data.examCode || "").trim() || "UNASSIGNED",
+      duration: String(data.duration || "").trim() || "60 minutes",
+      durationSub: data.durationSub || "Time allowed",
+      totalMarks: totalMarks,
+      marksSub: data.marksSub || "1 mark per question",
+      optionLetters: Array.isArray(data.optionLetters) && data.optionLetters.length > 0
+        ? data.optionLetters
+        : ["A", "B", "C", "D", "E"],
+      candidateName: data.candidateName || "",
+      candidateReg: data.candidateReg || "",
+      candidateClass: data.candidateClass || "",
+      date: data.date || "",
+      answerSheetUrl: data.answerSheetUrl || "",
+      markingSchemeUrl: data.markingSchemeUrl || "",
+      questions: questions
+    };
+
+    var questionGroups = paginateQuestions(questions);
+    var totalPages = 1 + questionGroups.length + 1;
+
+    var out = [renderCover(cfg)];
+    questionGroups.forEach(function (group, idx) {
+      out.push(renderQuestionPage(group, idx, idx + 2, totalPages, cfg));
+    });
+    out.push(renderFinalPage(cfg));
+
+    document.title = "MedVix | " + cfg.subject + " - " + cfg.series;
+    document.getElementById("pages").innerHTML = out.join("");
+  };
+
+  window.appendContent = function (moreQuestions) {
+    if (!Array.isArray(moreQuestions) || moreQuestions.length === 0) return;
+    var base = currentPayload || { questions: [] };
+    base.questions = (Array.isArray(base.questions) ? base.questions : []).concat(moreQuestions);
+    window.hydrateExamPaper(base);
+  };
+
+  if (window.__INITIAL_PAYLOAD__) {
+    window.hydrateExamPaper(window.__INITIAL_PAYLOAD__);
+  }
+})();
+</script>
+</body>
+</html>

@@ -1,0 +1,895 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>MedVix | MCQ Answer Sheet</title>
+<style>
+:root{
+  --ink:#0f172a;
+  --muted:#64748b;
+  --line:#e2e8f0;
+  --blue:#2563eb;
+  --blue-pale:#eff6ff;
+  --paper:#ffffff;
+}
+
+*{box-sizing:border-box}
+
+html,body{
+  margin:0;
+  padding:0;
+  background:#ffffff;
+  color:var(--ink);
+  font-family:Inter,Arial,sans-serif;
+  -webkit-print-color-adjust:exact;
+  print-color-adjust:exact;
+}
+
+a{color:inherit}
+
+.pages{
+  padding:0;
+  margin:0;
+}
+
+.sheet{
+  position:relative;
+  isolation:isolate;
+  overflow:hidden;
+  width:210mm;
+  height:297mm;
+  min-height:297mm;
+  margin:0 auto;
+  background:var(--paper);
+  padding:13mm 14mm 12mm;
+  display:flex;
+  flex-direction:column;
+  break-after:page;
+  page-break-after:always;
+}
+
+.sheet:last-child{
+  break-after:auto;
+  page-break-after:auto;
+}
+
+.sheet>*{
+  position:relative;
+  z-index:1;
+}
+
+/* Brand Header & Footer */
+.brand-row{
+  display:flex;
+  align-items:center;
+  justify-content:space-between;
+  gap:15px;
+}
+
+.brand{
+  display:flex;
+  align-items:center;
+  gap:10px;
+}
+
+.logo{
+  width:48px;
+  height:48px;
+  object-fit:contain;
+}
+
+.brand-name{
+  font-size:22px;
+  font-weight:900;
+  letter-spacing:-.8px;
+  color:var(--ink);
+}
+
+.motto{
+  font-size:7px;
+  letter-spacing:.65px;
+  color:var(--muted);
+  font-weight:800;
+  margin-top:4px;
+}
+
+.doc-tag{
+  font-size:8px;
+  letter-spacing:1px;
+  font-weight:850;
+  color:#475569;
+  border:1px solid var(--line);
+  padding:7px 9px;
+  border-radius:4px;
+  white-space:nowrap;
+}
+
+.footer{
+  margin-top:auto;
+  padding-top:4mm;
+  border-top:1px solid var(--line);
+  display:flex;
+  justify-content:space-between;
+  align-items:center;
+  font-size:7.5px;
+  color:var(--muted);
+}
+
+.footer .powered{
+  font-weight:750;
+}
+
+.footer .page{
+  font-weight:850;
+  color:#475569;
+  letter-spacing:.5px;
+}
+
+.cover-bottom a,
+.footer a{
+  color:var(--blue);
+  font-weight:850;
+  text-decoration:none;
+}
+
+/* Cover Page */
+.cover-title{
+  margin-top:14mm;
+  padding-bottom:7mm;
+  border-bottom:1px solid var(--line);
+}
+
+.eyebrow{
+  font-size:8px;
+  letter-spacing:1.6px;
+  text-transform:uppercase;
+  color:var(--blue);
+  font-weight:900;
+}
+
+.cover-title h1{
+  font-size:29px;
+  line-height:1.08;
+  letter-spacing:-.8px;
+  margin:9px 0 7px;
+  color:var(--ink);
+}
+
+.sub{
+  font-size:10px;
+  color:var(--muted);
+  line-height:1.55;
+}
+
+.exam-code{
+  display:inline-flex;
+  align-items:center;
+  gap:8px;
+  margin-top:13px;
+  padding:7px 10px;
+  border:1px solid #bfdbfe;
+  background:#f8fbff;
+  border-radius:5px;
+  color:#475569;
+  font-size:8px;
+  font-weight:850;
+  letter-spacing:.7px;
+}
+
+.exam-code strong{
+  font-size:11px;
+  color:var(--blue);
+  letter-spacing:1px;
+}
+
+.details{
+  display:grid;
+  grid-template-columns:repeat(3,1fr);
+  gap:8px;
+  margin:8mm 0;
+}
+
+.detail{
+  border:1px solid var(--line);
+  border-radius:6px;
+  padding:10px;
+}
+
+.detail span{
+  display:block;
+  color:var(--muted);
+  font-size:7px;
+  font-weight:850;
+  text-transform:uppercase;
+  letter-spacing:.8px;
+}
+
+.detail strong{
+  display:block;
+  margin-top:5px;
+  font-size:14px;
+  color:var(--ink);
+}
+
+.student{
+  border:1px solid var(--line);
+  border-radius:7px;
+  padding:12px;
+  margin-top:2mm;
+}
+
+.section-label{
+  font-size:8px;
+  font-weight:900;
+  letter-spacing:1px;
+  color:#334155;
+  text-transform:uppercase;
+}
+
+.student-grid{
+  display:grid;
+  grid-template-columns:1.2fr 1fr;
+  gap:16px 20px;
+  margin-top:12px;
+}
+
+.line-field{
+  min-height:24px;
+  border-bottom:1px solid #aebdcb;
+  font-size:8px;
+  color:var(--muted);
+  padding-bottom:4px;
+  display:flex;
+  flex-direction:column;
+  justify-content:flex-end;
+}
+
+.line-field.has-value .field-caption{
+  font-size:6.5px;
+  text-transform:uppercase;
+  letter-spacing:.6px;
+  color:var(--muted);
+  margin-bottom:2px;
+}
+
+.line-field.has-value .field-val{
+  font-size:9.5px;
+  font-weight:750;
+  color:var(--ink);
+}
+
+.instructions{
+  margin-top:7mm;
+}
+
+.instructions ol{
+  margin:8px 0 0;
+  padding-left:17px;
+  color:#475569;
+  font-size:9px;
+  line-height:1.78;
+}
+
+.cover-cta{
+  margin-top:7mm;
+  border:1px solid #bfdbfe;
+  border-left:4px solid var(--blue);
+  background:var(--blue-pale);
+  padding:11px 14px;
+  border-radius:5px;
+  display:flex;
+  justify-content:space-between;
+  align-items:center;
+  gap:12px;
+}
+
+.cover-cta strong{
+  font-size:10.5px;
+  color:#1d4ed8;
+}
+
+.cover-cta p{
+  font-size:8px;
+  color:#475569;
+  margin:4px 0 0;
+  line-height:1.5;
+}
+
+.cta-mark{
+  font-size:20px;
+  color:var(--blue);
+  font-weight:900;
+}
+
+.cover-bottom{
+  margin-top:auto;
+  padding-top:5mm;
+  border-top:1px solid var(--line);
+  display:flex;
+  justify-content:space-between;
+  align-items:center;
+  font-size:8px;
+  color:var(--muted);
+}
+
+/* Answer Grid Pages */
+.answer-page{
+  padding:11mm 13mm 10mm;
+}
+
+.answer-page:before{
+  content:"";
+  position:absolute;
+  z-index:0;
+  width:76mm;
+  height:76mm;
+  left:50%;
+  top:52%;
+  transform:translate(-50%,-50%);
+  background:url('file:///android_res/drawable/logo512_512.png') center/contain no-repeat;
+  opacity:.04;
+  pointer-events:none;
+}
+
+.answer-head{
+  display:flex;
+  justify-content:space-between;
+  align-items:center;
+  padding-bottom:3.5mm;
+  border-bottom:1.5px solid var(--ink);
+  gap:12px;
+}
+
+.answer-head .left{
+  font-size:11px;
+  font-weight:900;
+  letter-spacing:.4px;
+  color:var(--ink);
+}
+
+.answer-head .right{
+  text-align:right;
+  font-size:7px;
+  font-weight:800;
+  letter-spacing:.8px;
+  color:var(--muted);
+}
+
+.answer-head .right strong{
+  display:block;
+  margin-top:2px;
+  font-size:9.5px;
+  color:var(--blue);
+  letter-spacing:.9px;
+}
+
+.answer-title{
+  display:flex;
+  justify-content:space-between;
+  align-items:center;
+  margin:4mm 0 4.5mm;
+  gap:10px;
+}
+
+.answer-title h2{
+  margin:0;
+  font-size:14px;
+  font-weight:900;
+  letter-spacing:-.3px;
+  color:var(--ink);
+}
+
+.answer-title p{
+  margin:2px 0 0;
+  font-size:8px;
+  color:var(--muted);
+}
+
+.answer-title .range{
+  font-size:8px;
+  font-weight:900;
+  letter-spacing:.8px;
+  color:#1d4ed8;
+  background:var(--blue-pale);
+  border:1px solid #bfdbfe;
+  padding:6px 10px;
+  border-radius:5px;
+  white-space:nowrap;
+}
+
+.answer-columns{
+  display:grid;
+  grid-template-columns:1fr 1fr;
+  gap:8mm;
+  align-items:start;
+}
+
+.answer-column{
+  border:1px solid #cbd5e1;
+  border-radius:6px;
+  overflow:hidden;
+  background:rgba(255,255,255,.92);
+}
+
+.column-label{
+  display:grid;
+  grid-template-columns:11mm repeat(var(--opt-count,5),1fr);
+  align-items:center;
+  background:#f1f5f9;
+  border-bottom:1px solid #cbd5e1;
+  height:7.5mm;
+  padding:0 2mm;
+  font-size:7.5px;
+  font-weight:900;
+  letter-spacing:.5px;
+  color:#334155;
+  text-align:center;
+}
+
+.column-label span:first-child{
+  text-align:left;
+  padding-left:1mm;
+  color:var(--muted);
+}
+
+.bubble-row{
+  display:grid;
+  grid-template-columns:11mm repeat(var(--opt-count,5),1fr);
+  align-items:center;
+  height:8.1mm;
+  padding:0 2mm;
+  border-bottom:1px solid #f1f5f9;
+}
+
+.bubble-row:nth-child(even){
+  background:#fafcff;
+}
+
+.bubble-row:last-child{
+  border-bottom:none;
+}
+
+.qnum{
+  font-size:8.5px;
+  font-weight:850;
+  color:var(--ink);
+  padding-left:1mm;
+  font-variant-numeric:tabular-nums;
+}
+
+.bubble-cell{
+  display:flex;
+  align-items:center;
+  justify-content:center;
+}
+
+.bubble{
+  display:inline-flex;
+  align-items:center;
+  justify-content:center;
+  width:4.8mm;
+  height:4.8mm;
+  border-radius:50%;
+  border:1.25px solid #475569;
+  background:#ffffff;
+  font-style:normal;
+  font-size:6px;
+  font-weight:800;
+  color:#64748b;
+}
+
+.bubble.filled{
+  background:var(--ink);
+  border-color:var(--ink);
+  color:#ffffff;
+}
+
+.answer-instruction{
+  margin-top:4.5mm;
+  padding:7px 10px;
+  background:#f8fafc;
+  border:1px solid var(--line);
+  border-left:3px solid var(--blue);
+  border-radius:4px;
+  font-size:7px;
+  line-height:1.55;
+  color:#475569;
+}
+
+.answer-instruction strong{
+  color:var(--ink);
+}
+
+/* End Page */
+.end-hero{
+  margin-top:16mm;
+  padding:13mm 12mm;
+  border:1px solid var(--line);
+  background:#f8fafc;
+  border-radius:8px;
+}
+
+.end-hero h2{
+  font-size:27px;
+  line-height:1.13;
+  letter-spacing:-.7px;
+  margin:9px 0;
+  color:var(--ink);
+}
+
+.end-hero p{
+  font-size:10px;
+  line-height:1.7;
+  color:#475569;
+  max-width:130mm;
+  margin:0;
+}
+
+.end-code{
+  margin-top:8mm;
+  border:1px solid #bfdbfe;
+  background:#f8fbff;
+  padding:12px;
+  border-radius:6px;
+  display:flex;
+  justify-content:space-between;
+  align-items:center;
+}
+
+.end-code span{
+  font-size:8px;
+  color:var(--muted);
+  font-weight:800;
+}
+
+.end-code strong{
+  font-size:13px;
+  color:var(--blue);
+  letter-spacing:1px;
+}
+
+.features-heading{
+  margin-top:10mm;
+  font-size:9px;
+  font-weight:900;
+  letter-spacing:1px;
+  color:var(--ink);
+}
+
+.features{
+  display:grid;
+  grid-template-columns:1fr 1fr;
+  gap:9px;
+  margin-top:10px;
+}
+
+.feature{
+  border:1px solid var(--line);
+  border-radius:6px;
+  padding:10px;
+  display:flex;
+  gap:9px;
+}
+
+.feature-icon{
+  width:24px;
+  height:24px;
+  flex:0 0 24px;
+  background:var(--blue-pale);
+  color:var(--blue);
+  display:grid;
+  place-items:center;
+  border-radius:5px;
+  font-weight:900;
+}
+
+.feature strong{
+  font-size:9px;
+  display:block;
+  color:var(--ink);
+}
+
+.feature small{
+  display:block;
+  font-size:7px;
+  color:var(--muted);
+  line-height:1.5;
+  margin-top:3px;
+}
+
+.join{
+  margin-top:auto;
+  padding-top:8mm;
+  border-top:1px solid var(--line);
+  display:flex;
+  justify-content:space-between;
+  align-items:center;
+  gap:12px;
+}
+
+.join strong{
+  font-size:13px;
+  color:var(--ink);
+}
+
+.join p{
+  font-size:8px;
+  color:var(--muted);
+  margin:4px 0 0;
+}
+
+.join a{
+  background:var(--blue);
+  color:#ffffff;
+  text-decoration:none;
+  border-radius:5px;
+  padding:10px 13px;
+  font-size:8px;
+  font-weight:900;
+  white-space:nowrap;
+}
+
+.smallprint{
+  font-size:7px;
+  color:#94a3b8;
+  margin-top:8px;
+  margin-bottom:6px;
+}
+
+@page{
+  size:A4;
+  margin:0;
+}
+</style>
+</head>
+<body>
+
+<main class="pages" id="pages"></main>
+
+<script>
+(function () {
+  var LOGO_URI = "file:///android_res/drawable/logo512_512.png";
+  var SITE_URL = "https://app.medvix.co.ke/";
+
+  function esc(s) {
+    if (s === null || s === undefined) return "";
+    return String(s).replace(/[&<>"']/g, function (c) {
+      return {
+        "&": "&amp;",
+        "<": "&lt;",
+        ">": "&gt;",
+        "\"": "&quot;",
+        "'": "&#39;"
+      }[c];
+    });
+  }
+
+  function brand() {
+    return (
+      '<div class="brand-row">' +
+        '<div class="brand">' +
+          '<img class="logo" src="' + LOGO_URI + '" alt="MedVix logo">' +
+          '<div>' +
+            '<div class="brand-name">MedVix</div>' +
+            '<div class="motto">LEARN. PRACTICE. CONNECT. GROW. ACHIEVE.</div>' +
+          '</div>' +
+        '</div>' +
+        '<div class="doc-tag">MCQ ANSWER SHEET</div>' +
+      '</div>'
+    );
+  }
+
+  function footer(n, total) {
+    return (
+      '<div class="footer">' +
+        '<div class="powered">Powered by MedVix</div>' +
+        '<a href="' + SITE_URL + '">app.medvix.co.ke</a>' +
+        '<div class="page">' + String(n).padStart(2, "0") + " / " + String(total).padStart(2, "0") + "</div>" +
+      "</div>"
+    );
+  }
+
+  function renderLineField(label, value) {
+    var trimmed = (value || "").trim();
+    if (trimmed) {
+      return (
+        '<div class="line-field has-value">' +
+          '<span class="field-caption">' + esc(label) + "</span>" +
+          '<span class="field-val">' + esc(trimmed) + "</span>" +
+        "</div>"
+      );
+    }
+    return '<div class="line-field">' + esc(label) + "</div>";
+  }
+
+  function cover(cfg, total) {
+    var opts = cfg.options;
+    var optionRange = opts.length > 1 ? (opts[0] + " – " + opts[opts.length - 1]) : opts[0];
+
+    return (
+      '<section class="sheet cover">' +
+        brand() +
+        '<div class="cover-title">' +
+          '<div class="eyebrow">Official examination response document</div>' +
+          "<h1>MCQ Answer Sheet</h1>" +
+          '<div class="sub">Record one answer for each question by clearly marking the corresponding bubble. Use this sheet with the examination identified below.</div>' +
+          '<div class="exam-code">EXAM CODE <strong>' + esc(cfg.examCode) + "</strong></div>" +
+        "</div>" +
+        '<div class="details">' +
+          '<div class="detail"><span>Questions</span><strong>' + cfg.questionCount + "</strong></div>" +
+          '<div class="detail"><span>Options per question</span><strong>' + esc(optionRange) + "</strong></div>" +
+          '<div class="detail"><span>Answer pages</span><strong>' + (total - 2) + "</strong></div>" +
+        "</div>" +
+        '<div class="student">' +
+          '<div class="section-label">Candidate information</div>' +
+          '<div class="student-grid">' +
+            renderLineField("Student name", cfg.studentName) +
+            renderLineField("Registration number", cfg.registrationNumber) +
+            renderLineField("Institution / class", cfg.institution) +
+            renderLineField("Date", cfg.date) +
+          "</div>" +
+        "</div>" +
+        '<div class="instructions">' +
+          '<div class="section-label">How to complete this answer sheet</div>' +
+          "<ol>" +
+            "<li>Confirm that the exam code matches your question paper.</li>" +
+            "<li>For each question, select only one option: " + esc(opts.join(", ")) + ".</li>" +
+            "<li>Fill the bubble completely using a dark pen or pencil, as instructed by your examiner.</li>" +
+            "<li>Do not tick, cross or circle the letter. Erase unwanted marks completely if corrections are permitted.</li>" +
+            "<li>Keep the sheet clean and avoid folding across the answer bubbles.</li>" +
+          "</ol>" +
+        "</div>" +
+        '<div class="cover-cta">' +
+          "<div>" +
+            "<strong>CHECK YOUR EXAM CODE BEFORE YOU START</strong>" +
+            "<p>This answer sheet is configured for " + cfg.questionCount + " questions. The exam code connects it to the matching MedVix examination.</p>" +
+          "</div>" +
+          '<div class="cta-mark">✓</div>' +
+        "</div>" +
+        '<div class="cover-bottom">' +
+          "<span>LEARN. PRACTICE. CONNECT. GROW. ACHIEVE.</span>" +
+          '<a href="' + SITE_URL + '">app.medvix.co.ke</a>' +
+        "</div>" +
+      "</section>"
+    );
+  }
+
+  function bubbleRow(n, opts, markedAnswer) {
+    var target = (markedAnswer || "").trim().toUpperCase();
+    var cells = opts.map(function (letter) {
+      var isFilled = target && letter.toUpperCase() === target;
+      return (
+        '<span class="bubble-cell">' +
+          '<i class="bubble' + (isFilled ? " filled" : "") + '" aria-label="Option ' + esc(letter) + '">' + esc(letter) + "</i>" +
+        "</span>"
+      );
+    }).join("");
+
+    return (
+      '<div class="bubble-row">' +
+        '<span class="qnum">' + n + "</span>" +
+        cells +
+      "</div>"
+    );
+  }
+
+  function answerPage(start, end, page, total, cfg) {
+    var opts = cfg.options;
+    var mid = Math.ceil((end - start + 1) / 2);
+    var leftEnd = start + mid - 1;
+
+    function buildColumn(a, b) {
+      var headers = opts.map(function (x) { return "<span>" + esc(x) + "</span>"; }).join("");
+      var rows = [];
+      for (var q = a; q <= b; q++) {
+        rows.push(bubbleRow(q, opts, cfg.markedAnswers[String(q)]));
+      }
+      return (
+        '<div class="answer-column" style="--opt-count:' + opts.length + '">' +
+          '<div class="column-label"><span>Q.NO.</span>' + headers + "</div>" +
+          rows.join("") +
+        "</div>"
+      );
+    }
+
+    return (
+      '<section class="sheet answer-page">' +
+        '<div class="answer-head">' +
+          '<div class="left">MEDVIX <span style="color:#2563eb">/</span> MCQ RESPONSE SHEET</div>' +
+          '<div class="right">MULTIPLE-CHOICE ANSWERS<strong>EXAM CODE: ' + esc(cfg.examCode) + "</strong></div>" +
+        "</div>" +
+        '<div class="answer-title">' +
+          "<div>" +
+            "<h2>Candidate answer grid</h2>" +
+            "<p>Fill one bubble only for each question.</p>" +
+          "</div>" +
+          '<div class="range">QUESTIONS ' + start + "–" + end + "</div>" +
+        "</div>" +
+        '<div class="answer-columns">' +
+          buildColumn(start, leftEnd) +
+          (leftEnd < end ? buildColumn(leftEnd + 1, end) : "<div></div>") +
+        "</div>" +
+        '<div class="answer-instruction">' +
+          "<strong>MARKING:</strong> Completely shade one bubble per question. Keep marks inside the circle. Do not use check marks or crosses. If you change an answer, erase the first mark fully before shading another bubble. Follow your institution's examination instructions." +
+        "</div>" +
+        footer(page, total) +
+      "</section>"
+    );
+  }
+
+  function endPage(cfg, total) {
+    return (
+      '<section class="sheet end-page">' +
+        brand() +
+        '<div class="end-hero">' +
+          '<div class="eyebrow">Your next step after the examination</div>' +
+          "<h2>Every question is a chance to improve.</h2>" +
+          "<p>Use your results to identify what you understand, what needs revision and where to focus next. MedVix brings medical learning and practice together in one place.</p>" +
+        "</div>" +
+        '<div class="end-code">' +
+          "<span>EXAMINATION REFERENCE · " + cfg.questionCount + " QUESTIONS</span>" +
+          "<strong>" + esc(cfg.examCode) + "</strong>" +
+        "</div>" +
+        '<div class="features-heading">Explore learning tools on MedVix</div>' +
+        '<div class="features">' +
+          '<div class="feature"><div class="feature-icon">✓</div><div><strong>MCQ practice</strong><small>Practise questions and strengthen exam readiness.</small></div></div>' +
+          '<div class="feature"><div class="feature-icon">▤</div><div><strong>Study resources</strong><small>Access organised notes and medical learning materials.</small></div></div>' +
+          '<div class="feature"><div class="feature-icon">✦</div><div><strong>AI study support</strong><small>Get help understanding difficult concepts.</small></div></div>' +
+          '<div class="feature"><div class="feature-icon">↗</div><div><strong>Performance insights</strong><small>Identify weak areas and track learning progress.</small></div></div>' +
+          '<div class="feature"><div class="feature-icon">⌁</div><div><strong>Revision tools</strong><small>Keep learning with convenient revision features.</small></div></div>' +
+          '<div class="feature"><div class="feature-icon">◎</div><div><strong>Built for health sciences</strong><small>Learning and practice designed for medical education.</small></div></div>' +
+        "</div>" +
+        '<div class="join">' +
+          "<div>" +
+            "<strong>Learn. Practise. Improve. Achieve.</strong>" +
+            "<p>Discover MedVix and make every study session count.</p>" +
+          "</div>" +
+          '<a href="' + SITE_URL + '">EXPLORE MEDVIX ↗</a>' +
+        "</div>" +
+        '<div class="smallprint">MedVix · Learn. Practice. Connect. Grow. Achieve. · <a href="' + SITE_URL + '">app.medvix.co.ke</a></div>' +
+        footer(total, total) +
+      "</section>"
+    );
+  }
+
+  window.hydrateAnswerSheet = function (payload) {
+    var data = payload && typeof payload === "object" ? payload : {};
+    var count = Math.max(1, Math.min(300, parseInt(data.questionCount, 10) || 40));
+    var code = String(data.examCode || "").trim() || "UNASSIGNED";
+    var options = Array.isArray(data.options) && data.options.length > 0
+      ? data.options.map(function (o) { return String(o).trim().toUpperCase(); })
+      : ["A", "B", "C", "D", "E"];
+
+    var cfg = {
+      examCode: code,
+      questionCount: count,
+      options: options,
+      markedAnswers: data.markedAnswers && typeof data.markedAnswers === "object" ? data.markedAnswers : {},
+      studentName: data.studentName || "",
+      registrationNumber: data.registrationNumber || "",
+      institution: data.institution || "",
+      date: data.date || ""
+    };
+
+    var perPage = 40;
+    var answerPages = Math.ceil(count / perPage);
+    var total = answerPages + 2;
+
+    var chunks = [cover(cfg, total)];
+    for (var p = 0; p < answerPages; p++) {
+      var start = p * perPage + 1;
+      var end = Math.min(count, (p + 1) * perPage);
+      chunks.push(answerPage(start, end, p + 2, total, cfg));
+    }
+    chunks.push(endPage(cfg, total));
+
+    document.title = "MedVix | MCQ Answer Sheet (" + code + ")";
+    document.getElementById("pages").innerHTML = chunks.join("");
+  };
+
+  window.hydrateAnswerSheet(window.__INITIAL_PAYLOAD__ || { examCode: "1344484", questionCount: 40 });
+})();
+</script>
+</body>
+</html>

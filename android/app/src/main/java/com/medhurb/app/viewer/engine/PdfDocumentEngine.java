@@ -49,6 +49,7 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Set;
 import java.util.concurrent.CancellationException;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
@@ -60,6 +61,7 @@ import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.concurrent.locks.ReentrantLock;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 import java.util.zip.Inflater;
@@ -452,20 +454,34 @@ public final class PdfDocumentEngine implements AutoCloseable {
 
     private static final class PrioritizedFutureTask<T> extends FutureTask<T>
             implements Comparable<PrioritizedFutureTask<?>> {
-        private final int priorityScore; // 0 = currently visible in viewport, 1 = adjacent, 2 = background
+        private final int priorityScore;
         private final long sequence;
+        @Nullable private final Runnable onDone;
 
-        PrioritizedFutureTask(@NonNull Runnable runnable, T result, int priorityScore, long sequence) {
+        PrioritizedFutureTask(@NonNull Runnable runnable,
+                              T result,
+                              int priorityScore,
+                              long sequence,
+                              @Nullable Runnable onDone) {
             super(runnable, result);
             this.priorityScore = priorityScore;
             this.sequence = sequence;
+            this.onDone = onDone;
+        }
+
+        @Override
+        protected void done() {
+            try {
+                super.done();
+            } finally {
+                if (onDone != null) onDone.run();
+            }
         }
 
         @Override
         public int compareTo(@NonNull PrioritizedFutureTask<?> other) {
             int cmp = Integer.compare(this.priorityScore, other.priorityScore);
             if (cmp != 0) return cmp;
-            // LIFO within the same tier so the pages currently in front of the user render first
             return Long.compare(other.sequence, this.sequence);
         }
     }
@@ -482,13 +498,15 @@ public final class PdfDocumentEngine implements AutoCloseable {
     };
 
     private final ThreadPoolExecutor interactiveExecutor;
-    private final ExecutorService backgroundExecutor;
-    private final AtomicLong renderSequence = new AtomicLong(0L);
-    private volatile int visibleStartPage = 0;
-    private volatile int visibleEndPage = 1;
-    private final Handler mainHandler = new Handler(Looper.getMainLooper());
+private final ExecutorService backgroundExecutor;
+private final AtomicLong renderSequence = new AtomicLong(0L);
+private volatile int visibleStartPage = -1;   // -1 = not yet reported
+private volatile int visibleEndPage   = -1;
+private volatile int focusedPage      = 0;
+private final Handler mainHandler = new Handler(Looper.getMainLooper());
 
-    // ── Construction & Factory ───────────────────────────────────────────────
+/** Keys of renders currently queued or executing. Used to dedup prewarm. */
+private final Set<CacheKey> inFlightKeys = ConcurrentHashMap.newKeySet();    // ── Construction & Factory ───────────────────────────────────────────────
 
     private PdfDocumentEngine(@NonNull ResolvedDocument resolvedDoc,
                               @NonNull BitmapMemoryPool memoryPool,
@@ -669,6 +687,16 @@ public final class PdfDocumentEngine implements AutoCloseable {
         return closed.get();
     }
 
+    /**
+     * Optional explicit focus override. If not called, focus auto-follows the
+     * midpoint of the last reported visible range whenever that range moves.
+     */
+    public void setFocusedPage(int pageIndex) {
+        if (pageIndex >= 0 && pageIndex < totalPageCount) {
+            this.focusedPage = pageIndex;
+        }
+    }
+
     // ── Page Geometry & Metrics ──────────────────────────────────────────────
 
     /**
@@ -767,7 +795,6 @@ public final class PdfDocumentEngine implements AutoCloseable {
                                   @NonNull RenderCallback callback) {
         TaskHandle handle = new TaskHandle();
 
-        // Fast-path synchronous cache check
         ManagedBitmap cached = acquireCachedBitmap(request);
         if (cached != null) {
             mainHandler.post(() -> {
@@ -779,6 +806,12 @@ public final class PdfDocumentEngine implements AutoCloseable {
             });
             return handle;
         }
+
+        final CacheKey key = request.bypassCache ? null : buildCacheKey(request);
+        if (key != null) {
+            inFlightKeys.add(key);
+        }
+        final Runnable onRenderDone = key != null ? () -> inFlightKeys.remove(key) : null;
 
         Runnable renderTask = () -> {
             if (handle.isCancelled() || closed.get()) return;
@@ -805,13 +838,19 @@ public final class PdfDocumentEngine implements AutoCloseable {
         };
 
         int priorityScore = computeRenderPriorityScore(request);
-        if (request.highPriority || priorityScore == 0) {
+        if (request.highPriority || priorityScore < 500) {
             PrioritizedFutureTask<Void> prioritized = new PrioritizedFutureTask<>(
-                    renderTask, null, priorityScore, renderSequence.incrementAndGet());
+                    renderTask, null, priorityScore, renderSequence.incrementAndGet(), onRenderDone);
             interactiveExecutor.execute(prioritized);
             handle.attachFuture(prioritized);
         } else {
-            Future<?> future = backgroundExecutor.submit(renderTask);
+            Future<?> future = backgroundExecutor.submit(() -> {
+                try {
+                    renderTask.run();
+                } finally {
+                    if (onRenderDone != null) onRenderDone.run();
+                }
+            });
             handle.attachFuture(future);
         }
         return handle;
@@ -819,15 +858,21 @@ public final class PdfDocumentEngine implements AutoCloseable {
 
     private int computeRenderPriorityScore(@NonNull RenderRequest request) {
         if (request.forPrint) return 0;
-        int start = this.visibleStartPage;
-        int end = this.visibleEndPage;
-        if (request.pageIndex >= start && request.pageIndex <= end) {
-            return 0;
+
+        final int start = this.visibleStartPage;
+        final int end   = this.visibleEndPage;
+        final int focus = this.focusedPage;
+
+        if (start >= 0 && request.pageIndex >= start && request.pageIndex <= end) {
+            int distance = Math.abs(request.pageIndex - focus);
+            int maxDistance = Math.max(1, Math.max(focus - start, end - focus));
+            return Math.min(99, distance * 99 / maxDistance);
         }
-        if (Math.abs(request.pageIndex - start) <= 1 || Math.abs(request.pageIndex - end) <= 1) {
-            return 1;
-        }
-        return 2;
+
+        int distFromViewport = Math.min(
+                Math.abs(request.pageIndex - start),
+                Math.abs(request.pageIndex - end));
+        return 500 + Math.max(0, distFromViewport - 1) * 10;
     }
 
     /**
@@ -839,27 +884,39 @@ public final class PdfDocumentEngine implements AutoCloseable {
                                     float renderScale,
                                     int rotationDegrees) {
         if (closed.get() || totalPageCount <= 0) return;
-        int safeStart = Math.max(0, Math.min(totalPageCount - 1, firstVisiblePage));
-        int safeEnd = Math.max(safeStart, Math.min(totalPageCount - 1, lastVisiblePage));
-        this.visibleStartPage = safeStart;
-        this.visibleEndPage = safeEnd;
 
-        if (renderScale > 0.05f) {
-            int maxAccessibleVisible = Math.min(safeEnd, accessiblePageCount - 1);
-            for (int p = safeStart; p <= maxAccessibleVisible; p++) {
-                RenderRequest req = new RenderRequest.Builder(p)
-                        .setScale(renderScale)
-                        .setRotation(rotationDegrees)
-                        .setKind(RenderKind.FULL_PAGE)
-                        .setHighPriority(true)
-                        .build();
-                ManagedBitmap hit = acquireCachedBitmap(req);
-                if (hit != null) {
-                    hit.release();
-                } else {
-                    renderAsync(req, NO_OP_RENDER_CALLBACK);
-                }
+        int safeStart = Math.max(0, Math.min(totalPageCount - 1, firstVisiblePage));
+        int safeEnd   = Math.max(safeStart, Math.min(totalPageCount - 1, lastVisiblePage));
+
+        this.visibleStartPage = safeStart;
+        this.visibleEndPage   = safeEnd;
+
+        if (focusedPage < safeStart || focusedPage > safeEnd) {
+            this.focusedPage = (safeStart + safeEnd) / 2;
+        }
+
+        if (renderScale <= 0.05f) return;
+
+        int maxAccessibleVisible = Math.min(safeEnd, accessiblePageCount - 1);
+        for (int p = safeStart; p <= maxAccessibleVisible; p++) {
+            RenderRequest req = new RenderRequest.Builder(p)
+                    .setScale(renderScale)
+                    .setRotation(rotationDegrees)
+                    .setKind(RenderKind.FULL_PAGE)
+                    .setHighPriority(true)
+                    .build();
+
+            ManagedBitmap hit = acquireCachedBitmap(req);
+            if (hit != null) {
+                hit.release();
+                continue;
             }
+
+            CacheKey key = buildCacheKey(req);
+            if (key != null && inFlightKeys.contains(key)) {
+                continue;
+            }
+            renderAsync(req, NO_OP_RENDER_CALLBACK);
         }
     }
 
@@ -895,6 +952,7 @@ public final class PdfDocumentEngine implements AutoCloseable {
 
         renderLock.lock();
         Bitmap targetBitmap = null;
+        Bitmap pendingBitmap = null;
         try {
             ensureOpen();
             if (handle != null && handle.isCancelled()) {
@@ -954,22 +1012,29 @@ public final class PdfDocumentEngine implements AutoCloseable {
                 targetBitmap = memoryPool.obtainExact(outW, outH, Bitmap.Config.ARGB_8888, Color.WHITE);
                 page.render(targetBitmap, destClip, matrix, renderMode);
 
-                Bitmap completed = targetBitmap;
-                targetBitmap = null; // Ownership transferred to ManagedBitmap
+                pendingBitmap = targetBitmap;
+                targetBitmap = null;
 
+                ManagedBitmap result;
                 if (request.bypassCache || request.forPrint) {
-                    return memoryPool.wrapStandalone(completed, true);
+                    result = memoryPool.wrapStandalone(pendingBitmap, true);
+                } else {
+                    CacheKey key = buildCacheKey(request);
+                    if (key != null) {
+                        result = memoryPool.putAndAcquire(key, pendingBitmap, true);
+                    } else {
+                        result = memoryPool.wrapStandalone(pendingBitmap, true);
+                    }
                 }
-
-                CacheKey key = buildCacheKey(request);
-                if (key != null) {
-                    return memoryPool.putAndAcquire(key, completed, true);
-                }
-                return memoryPool.wrapStandalone(completed, true);
+                pendingBitmap = null;
+                return result;
             }
         } catch (Throwable t) {
             if (targetBitmap != null) {
                 memoryPool.recycleOrPool(targetBitmap);
+            }
+            if (pendingBitmap != null) {
+                memoryPool.recycleOrPool(pendingBitmap);
             }
             if (t instanceof IOException) throw (IOException) t;
             if (t instanceof CancellationException) throw (CancellationException) t;
@@ -1592,6 +1657,7 @@ public final class PdfDocumentEngine implements AutoCloseable {
             return;
         }
 
+        inFlightKeys.clear();
         interactiveExecutor.shutdownNow();
         backgroundExecutor.shutdownNow();
 
