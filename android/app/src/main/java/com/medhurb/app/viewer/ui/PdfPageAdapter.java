@@ -72,7 +72,7 @@ public final class PdfPageAdapter extends RecyclerView.Adapter<PdfPageAdapter.Pa
     // ── Prefetch Tuning ──────────────────────────────────────────────────────
 
     private static final int PREFETCH_RADIUS_PAGES      = 2;
-    private static final int MAX_PREFETCH_BITMAP_PX     = 1800;
+    private static final int MAX_PREFETCH_BITMAP_PX     = PdfDocumentEngine.MAX_FULL_PAGE_BITMAP_PX;
     private static final float DEFAULT_PAGE_GAP_DP      = 8f;
 
     // ── Core Dependencies & Reader State ─────────────────────────────────────
@@ -628,10 +628,12 @@ public final class PdfPageAdapter extends RecyclerView.Adapter<PdfPageAdapter.Pa
         float rotH = Math.max(1f, est.getRotatedHeightPt(rotationDegrees));
 
         float fitScale = ((float) viewportWidthPx / rotW) * sharedZoomScale;
-        float targetScale = Math.max(fitScale, 1.25f);
+        // Keep adjacent-page prefetch at the same target scale as the
+        // visible page renderer so prefetched bitmaps can be reused directly.
+        float targetScale = Math.max(fitScale, 1.0f);
         float maxSide = Math.max(rotW, rotH);
-        if (maxSide * targetScale > MAX_PREFETCH_BITMAP_PX) {
-            targetScale = MAX_PREFETCH_BITMAP_PX / maxSide;
+        if (maxSide * targetScale > PdfDocumentEngine.MAX_FULL_PAGE_BITMAP_PX) {
+            targetScale = PdfDocumentEngine.MAX_FULL_PAGE_BITMAP_PX / maxSide;
         }
 
         PdfDocumentEngine.RenderRequest req = new PdfDocumentEngine.RenderRequest.Builder(pageIndex)
