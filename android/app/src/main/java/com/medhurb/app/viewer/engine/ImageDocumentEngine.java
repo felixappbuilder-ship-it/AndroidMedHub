@@ -307,7 +307,6 @@ public final class ImageDocumentEngine implements AutoCloseable {
 
     private final ReentrantLock regionDecoderLock = new ReentrantLock(true);
     @Nullable private BitmapRegionDecoder regionDecoder;
-    @Nullable private ParcelFileDescriptor regionPfd;
     private boolean regionDecoderAttempted = false;
 
     private final AtomicBoolean closed = new AtomicBoolean(false);
@@ -424,7 +423,16 @@ public final class ImageDocumentEngine implements AutoCloseable {
         ImageDecoder.decodeDrawable(source, (decoder, info, src) -> {
             dims[0] = info.getSize().getWidth();
             dims[1] = info.getSize().getHeight();
-            // Abort actual pixel decode after reading header size
+            // Force software allocation for the tiny probe: some OEM hardware
+            // decoders reject a 1x1 target size even though they accept full
+            // decodes. Software allocation always succeeds and is trivially cheap.
+            try {
+                decoder.setAllocator(ImageDecoder.ALLOCATOR_SOFTWARE);
+            } catch (Throwable ignored) {
+                // If the platform rejects allocator change post-creation, fall
+                // through — targetSize(1,1) still keeps the probe lightweight.
+            }
+            // Abort actual pixel decode after reading header size.
             decoder.setTargetSize(1, 1);
         });
         return dims;
@@ -738,8 +746,14 @@ public final class ImageDocumentEngine implements AutoCloseable {
 
         BitmapRegionDecoder decoder = getOrCreateRegionDecoder();
         if (decoder == null) {
-            // Fallback to full image decode if OEM decoder does not support region decoding
-            return renderFullRasterImage(request, handle);
+            // A tile render must return a bitmap that corresponds exactly to
+            // request.orientedRegionPx. Falling back to a full-page render here
+            // would produce a bitmap that is later drawn into the tile's
+            // destination rectangle (see DocumentCanvasView.replaceTileBitmap),
+            // visually distorting the zoomed page. Throw instead so the caller's
+            // onRenderError path is taken and the base render remains visible.
+            throw new IOException(
+                    "BitmapRegionDecoder unavailable for tile render; keeping base render visible");
         }
 
         Bitmap rawTile = null;
@@ -1437,8 +1451,12 @@ public final class ImageDocumentEngine implements AutoCloseable {
                 }
                 regionDecoder = null;
             }
-            MedvixStorageResolver.safeClose(regionPfd);
-            regionPfd = null;
+            // Note: regionPfd is intentionally not kept as a field.
+            // On API 31+, BitmapRegionDecoder.newInstance(pfd) dup's the FD
+            // internally, so we close our PFD wrapper immediately after
+            // construction in getOrCreateRegionDecoder(). On pre-31, the
+            // AutoCloseInputStream wrapper closes it when the stream closes.
+            // There is nothing left to release here.
         } finally {
             regionDecoderLock.unlock();
         }

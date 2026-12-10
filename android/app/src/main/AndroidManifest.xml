@@ -42,6 +42,23 @@
     <uses-permission android:name="android.permission.DOWNLOAD_WITHOUT_NOTIFICATION" />
 
     <!-- ============================================================
+         HARDWARE FEATURES (all optional)
+         ============================================================
+         All features below are declared required="false" so the Play
+         Store does not filter MedVix out of devices that lack them.
+         The runtime permissions for camera/mic still gate actual use;
+         these <uses-feature> entries only affect Play Store filtering
+         and  Google Play Console  "supported devices" reporting. -->
+    <uses-feature android:name="android.hardware.camera"                          android:required="false" />
+    <uses-feature android:name="android.hardware.camera.autofocus"                android:required="false" />
+    <uses-feature android:name="android.hardware.camera.flash"                    android:required="false" />
+    <uses-feature android:name="android.hardware.microphone"                      android:required="false" />
+    <uses-feature android:name="android.hardware.wifi"                            android:required="false" />
+    <uses-feature android:name="android.hardware.touchscreen.multitouch"          android:required="false" />
+    <uses-feature android:name="android.hardware.touchscreen.multitouch.distinct" android:required="false" />
+    <uses-feature android:name="android.hardware.touchscreen.multitouch.jazzhand" android:required="false" />
+
+    <!-- ============================================================
          APPLICATION
          ============================================================ -->
 
@@ -67,27 +84,16 @@
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
 
-            <!-- ===== App Links for medvix.co.ke ===== -->
+            <!-- ===== App Links for medvix.co.ke (both hosts, one filter) =====
+                 A single autoVerify intent-filter covering both hosts is the
+                 canonical pattern. Android verifies each host independently
+                 against assetlinks.json; adding extra filters for the same
+                 hosts is redundant and only widens the verification surface. -->
             <intent-filter android:autoVerify="true">
                 <action android:name="android.intent.action.VIEW" />
                 <category android:name="android.intent.category.DEFAULT" />
                 <category android:name="android.intent.category.BROWSABLE" />
                 <data android:scheme="https" android:host="app.medvix.co.ke" />
-                <data android:scheme="https" android:host="www.app.medvix.co.ke" />
-            </intent-filter>
-
-            <!-- ===== Custom scheme for OAuth redirects ===== -->
-            <intent-filter android:autoVerify="true">
-                <action android:name="android.intent.action.VIEW" />
-                <category android:name="android.intent.category.DEFAULT" />
-                <category android:name="android.intent.category.BROWSABLE" />
-                <data android:scheme="https" android:host="app.medvix.co.ke" />
-            </intent-filter>
-
-            <intent-filter android:autoVerify="true">
-                <action android:name="android.intent.action.VIEW" />
-                <category android:name="android.intent.category.DEFAULT" />
-                <category android:name="android.intent.category.BROWSABLE" />
                 <data android:scheme="https" android:host="www.app.medvix.co.ke" />
             </intent-filter>
 

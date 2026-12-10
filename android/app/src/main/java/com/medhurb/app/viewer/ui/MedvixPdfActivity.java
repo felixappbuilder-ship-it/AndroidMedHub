@@ -425,6 +425,7 @@ public class MedvixPdfActivity extends AppCompatActivity implements ViewerIntera
     protected void onPause() {
         cancelChromeAutoHideTimer();
         super.onPause();
+        persistCurrentViewportState();
         if (documentStore != null) {
             documentStore.flushNowSync();
         }
@@ -437,6 +438,10 @@ public class MedvixPdfActivity extends AppCompatActivity implements ViewerIntera
         if (activeSearchTask != null) {
             activeSearchTask.cancel();
             activeSearchTask = null;
+        }
+        if (activeOutlineTask != null) {
+            activeOutlineTask.cancel();
+            activeOutlineTask = null;
         }
         closeCurrentDocumentResources();
         openExecutor.shutdownNow();
@@ -2246,6 +2251,17 @@ public class MedvixPdfActivity extends AppCompatActivity implements ViewerIntera
         if (total <= 0) return;
         int clamped = Math.max(0, Math.min(total - 1, targetPage));
 
+        // Snapshot the current page's live viewport BEFORE navigating, then
+        // queue it as the target page's restore state. This keeps zoom/pan
+        // consistent across jumps even if either page gets recycled.
+        if (pdfPageAdapter != null && clamped != currentPageIndex) {
+            PdfPageAdapter.ViewportState captured =
+                    pdfPageAdapter.captureViewportFrom(currentPageIndex);
+            if (captured != null) {
+                pdfPageAdapter.enqueuePendingRestore(clamped, captured);
+            }
+        }
+
         this.currentPageIndex = clamped;
         pageSeekBar.setProgress(clamped);
         updatePageCounterLabel(clamped, total);
@@ -2288,6 +2304,9 @@ public class MedvixPdfActivity extends AppCompatActivity implements ViewerIntera
         float rotWidthPt = Math.max(1f, refMetrics.getRotatedWidthPt(rotationDegrees));
         float targetScale = (viewWidthPx / rotWidthPt) * Math.max(1.0f, currentZoomScale);
 
+        // Set focus BEFORE the visible range so priority scoring sees it
+        // when the engine decides which pages to prewarm first.
+        pdfEngine.setFocusedPage(currentPageIndex);
         pdfEngine.setVisiblePageRange(firstVisible, lastVisible, targetScale, rotationDegrees);
     }
 
@@ -2374,10 +2393,20 @@ public class MedvixPdfActivity extends AppCompatActivity implements ViewerIntera
             if (pdfPageAdapter != null) {
                 pdfPageAdapter.onFocusedPageChanged(focused);
             }
+            // Engine priority scoring: the focused page must be the top of
+            // the interactive render queue so it rasterizes first.
+            pdfEngine.setFocusedPage(focused);
         }
     }
 
     private void applyLayoutManagerForScrollMode(@NonNull ScrollMode mode) {
+        // Snapshot the current page's viewport BEFORE the layout manager swap
+        // so zoom/pan is preserved when the mode changes.
+        PdfPageAdapter.ViewportState stash = null;
+        if (pdfPageAdapter != null) {
+            stash = pdfPageAdapter.captureViewportFrom(currentPageIndex);
+        }
+
         if (mode == ScrollMode.VERTICAL_CONTINUOUS) {
             pagerSnapHelper.attachToRecyclerView(null);
             pdfLayoutManager.setOrientation(RecyclerView.VERTICAL);
@@ -2387,6 +2416,13 @@ public class MedvixPdfActivity extends AppCompatActivity implements ViewerIntera
             pagerSnapHelper.attachToRecyclerView(pdfRecyclerView);
             btnScrollMode.setText("⇄ Paged");
         }
+
+        if (pdfPageAdapter != null) {
+            pdfLayoutManager.scrollToPositionWithOffset(currentPageIndex, 0);
+            if (stash != null) {
+                pdfPageAdapter.enqueuePendingRestore(currentPageIndex, stash);
+            }
+        }
         updateMenuDynamicLabels();
     }
 
@@ -2394,11 +2430,22 @@ public class MedvixPdfActivity extends AppCompatActivity implements ViewerIntera
         ScrollMode next = (scrollMode == ScrollMode.VERTICAL_CONTINUOUS)
                 ? ScrollMode.HORIZONTAL_PAGED
                 : ScrollMode.VERTICAL_CONTINUOUS;
+
+        // Capture state before the adapter/LM rebuild so the viewport survives.
+        PdfPageAdapter.ViewportState stash = null;
+        if (pdfPageAdapter != null) {
+            stash = pdfPageAdapter.captureViewportFrom(currentPageIndex);
+        }
+
         this.scrollMode = next;
         applyLayoutManagerForScrollMode(next);
+
         if (pdfPageAdapter != null) {
             pdfPageAdapter.setScrollMode(next);
             pdfRecyclerView.scrollToPosition(currentPageIndex);
+            if (stash != null) {
+                pdfPageAdapter.enqueuePendingRestore(currentPageIndex, stash);
+            }
         }
         if (documentStore != null) {
             documentStore.updateReadingPreferences(readingTheme, scrollMode, keepScreenOn);
@@ -2969,15 +3016,44 @@ private void triggerNativePrint() {
             imageEngine.close();
             imageEngine = null;
         }
+        resolvedDoc = null;
     }
 
     // ── UI & Formatting Helpers ──────────────────────────────────────────────
 
     private void persistCurrentViewportState() {
-        if (documentStore != null) {
-            ReaderState cur = documentStore.getReaderState();
+        if (documentStore == null) return;
+
+        // Standalone image: read directly from the canvas.
+        if (standaloneImageCanvas != null
+                && standaloneImageCanvas.getVisibility() == View.VISIBLE) {
             documentStore.updateViewportPosition(
-                    currentPageIndex, cur.zoomScale, cur.normalizedScrollX, cur.normalizedScrollY, fitMode);
+                    currentPageIndex,
+                    standaloneImageCanvas.getZoomFactor(),
+                    standaloneImageCanvas.getNormalizedPanX(),
+                    standaloneImageCanvas.getNormalizedPanY(),
+                    fitMode);
+            return;
+        }
+
+        // PDF paged: read from the currently bound page view.
+        if (pdfPageAdapter != null) {
+            PdfPageAdapter.ViewportState vp =
+                    pdfPageAdapter.captureViewportFrom(currentPageIndex);
+            if (vp != null) {
+                documentStore.updateViewportPosition(
+                        currentPageIndex, vp.zoom, vp.panX, vp.panY, fitMode);
+                return;
+            }
+            // Fallback when the current page is not bound (scrolling through
+            // a recycled window). Keep the previously stored normalizedScrollY.
+            ReaderState last = documentStore.getReaderState();
+            documentStore.updateViewportPosition(
+                    currentPageIndex,
+                    pdfPageAdapter.getSharedZoomScale(),
+                    pdfPageAdapter.getSharedNormalizedScrollX(),
+                    last.normalizedScrollY,
+                    fitMode);
         }
     }
 

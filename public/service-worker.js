@@ -81,7 +81,7 @@ const STATIC_ASSETS = [
     '/libs/fontawesome/webfonts/fa-solid-900.woff2',
     '/libs/fontawesome/webfonts/fa-v4compatibility.woff2',
     '/libs/fontkit/fontkit.js',
-    '/libs/pdfjs/pdf.min.js',
+
     '/libs/pdfjs/pdf.worker.min.js',
     '/libs/pdfkit.standalone.js',
     '/libs/public/libs/webfonts/fa-brands-400.ttf',
@@ -91,116 +91,8 @@ const STATIC_ASSETS = [
     '/libs/quill/quill.min.js',
     '/libs/quill/quill.snow.css',
     '/libs/blob-stream/blob-stream.js',
-    '/libs/chart/chart.min.js',
+    '/libs/chart/chart.min.js'
 
-    // ==========================================
-    // 4. Page CSS (One by One)
-    // ==========================================
-    '/css/common.css',
-    '/css/agent-registration.css',
-    '/css/agent-terms.css',
-    '/css/ai.css',
-    '/css/exam-room.css',
-    '/css/exam-settings.css',
-    '/css/forgot-password.css',
-    '/css/free-trial.css',
-    '/css/locked.css',
-    '/css/login.css',
-    
-    '/css/notifications.css',
-    '/css/offline.css',
-    '/css/payment.css',
-   
-    '/css/performance.css',
-    '/css/privacy.css',
-    '/css/profile.css',
-    '/css/referral.css',
-    '/css/resource-browser.css',
-    '/css/results.css',
-    '/css/shared-exam.css',
-    '/css/shared-note.css',
-    '/css/signup.css',
-    '/css/subject-specific.css',
-    '/css/subjects.css',
-    '/css/subscription.css',
-    '/css/terms.css',
-    '/css/viewer.css',
-    '/css/welcome.css',
-
-    // ==========================================
-    // 5. Core Scripts
-    // ==========================================
-    '/scripts/help.js',
-    '/scripts/index.js',
-    '/scripts/index2.js',
-    
-    '/scripts/web.js',
-
-    // ==========================================
-    // 6. Page Scripts (One by One)
-    // ==========================================
-    '/scripts/pages/agent-registration.js',
-    '/scripts/pages/agent-terms.js',
-    '/scripts/pages/ai.js',
-    '/scripts/pages/error.js',
-    '/scripts/pages/exam-room.js',
-    '/scripts/pages/exam-settings.js',
-    '/scripts/pages/forgot-password.js',
-    '/scripts/pages/free-trial.js',
-    '/scripts/pages/locked.js',
-    '/scripts/pages/login.js',
-   
-    '/scripts/pages/notifications.js',
-    '/scripts/pages/offline.js',
-    '/scripts/pages/payment.js',
-   
-    '/scripts/pages/performance.js',
-    '/scripts/pages/privacy.js',
-    '/scripts/pages/profile.js',
-    '/scripts/pages/referral.js',
-    '/scripts/pages/resource-browser.js',
-    '/scripts/pages/results.js',
-    '/scripts/pages/shared-exam.js',
-    '/scripts/pages/shared-note.js',
-    '/scripts/pages/signup.js',
-    '/scripts/pages/subject-specific.js',
-    '/scripts/pages/subjects.js',
-    '/scripts/pages/subscription.js',
-    '/scripts/pages/terms.js',
-    '/scripts/pages/viewer.js',
-    '/scripts/pages/welcome.js',
-
-    // ==========================================
-    // 7. Page HTML Fragments (One by One)
-    // ==========================================
-    '/pages/agent-registration.html',
-    '/pages/agent-terms.html',
-    '/pages/ai.html',
-    '/pages/error.html',
-    '/pages/exam-room.html',
-    '/pages/exam-settings.html',
-    '/pages/forgot-password.html',
-    '/pages/free-trial.html',
-    '/pages/locked.html',
-    '/pages/login.html',
-    
-    '/pages/notifications.html',
-    '/pages/offline.html',
-    '/pages/payment.html',
-    
-    '/pages/performance.html',
-    '/pages/privacy.html',
-    '/pages/profile.html',
-    '/pages/referral.html',
-    '/pages/resource-browser.html',
-    '/pages/results.html',
-    '/pages/signup.html',
-    '/pages/subject-specific.html',
-    '/pages/subjects.html',
-    '/pages/subscription.html',
-    '/pages/terms.html',
-    '/pages/viewer.html',
-    '/pages/welcome.html'
     
     // NOTE: shared-exam.html and shared-note.html are intentionally omitted
     // from the cache here because they are dynamic shared links.

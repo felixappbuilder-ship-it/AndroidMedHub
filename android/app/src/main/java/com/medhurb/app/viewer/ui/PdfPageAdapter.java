@@ -24,7 +24,9 @@ import com.medhurb.app.viewer.ui.DocumentCanvasView.ViewerInteractionListener;
 
 import java.util.ArrayList;
 import java.util.Collections;
+import java.util.HashSet;
 import java.util.List;
+import java.util.Set;
 
 /**
  * PdfPageAdapter
@@ -39,8 +41,25 @@ import java.util.List;
  *  - Prefetches +/- 2 adjacent pages on background threads so rendered pages
  *    land in BitmapMemoryPool before scrolling brings them on-screen.
  *  - Releases ManagedBitmap leases deterministically in onViewRecycled().
+ *  - Captures and restores per-page viewport state (zoom + pan) across
+ *    navigation, without relying on transient ViewHolder lifetimes.
  */
 public final class PdfPageAdapter extends RecyclerView.Adapter<PdfPageAdapter.PageViewHolder> {
+
+    // ── Viewport State Value Type ────────────────────────────────────────────
+
+    /** Immutable snapshot of a single page's viewport (zoom + normalized pan). */
+    public static final class ViewportState {
+        public final float zoom;
+        public final float panX;
+        public final float panY;
+
+        public ViewportState(float zoom, float panX, float panY) {
+            this.zoom = zoom;
+            this.panX = panX;
+            this.panY = panY;
+        }
+    }
 
     // ── Partial Update Payloads ──────────────────────────────────────────────
 
@@ -58,7 +77,7 @@ public final class PdfPageAdapter extends RecyclerView.Adapter<PdfPageAdapter.Pa
 
     // ── Core Dependencies & Reader State ─────────────────────────────────────
 
-    @NonNull private final PdfDocumentEngine pdfEngine;
+    @NonNull  private final PdfDocumentEngine pdfEngine;
     @Nullable private final MedvixDocumentStore documentStore;
     @Nullable private ViewerInteractionListener interactionListener;
 
@@ -86,18 +105,28 @@ public final class PdfPageAdapter extends RecyclerView.Adapter<PdfPageAdapter.Pa
     private float sharedNormalizedScrollX = 0.5f;
     private float sharedNormalizedScrollY = 0.0f;
 
-    // ── One-Shot Initial Viewport Restoration ────────────────────────────────
+    // ── Per-Page Viewport Restore Queue (Navigation) ─────────────────────────
 
-    private int pendingRestorePageIndex = -1;
-    private float pendingRestoreZoom = 1.0f;
-    private float pendingRestoreNormX = 0.5f;
-    private float pendingRestoreNormY = 0f;
+    /**
+     * Pending restore values keyed by page index. Consumed exactly once when the
+     * corresponding page next binds. Survives ViewHolder recycling, so a page
+     * whose view is destroyed before the user returns to it still restores
+     * correctly when it re-enters the viewport.
+     */
+    private final SparseArray<ViewportState> pendingRestoreByPage = new SparseArray<>();
 
     // ── Adjacent-Page Prefetch Tracking ──────────────────────────────────────
 
     @Nullable private RecyclerView attachedRecyclerView;
     private int lastFocusedPageIndex = -1;
     private final SparseArray<TaskHandle> activePrefetchTasks = new SparseArray<>();
+
+    /**
+     * Pages that currently have a prefetch render in flight. Prevents the
+     * adapter from re-issuing the same prefetch while the previous one is
+     * still running (e.g. when focus bounces across a boundary).
+     */
+    private final Set<Integer> prefetchInFlight = new HashSet<>();
 
     // ── Constructor ──────────────────────────────────────────────────────────
 
@@ -132,35 +161,73 @@ public final class PdfPageAdapter extends RecyclerView.Adapter<PdfPageAdapter.Pa
         }
     }
 
+    // ── Viewport Capture / Restore API ───────────────────────────────────────
+
     /**
-     * Queues a one-time zoom & pan restoration that will be applied automatically
-     * when targetPageIndex next binds, and seeds the shared document-wide zoom/pan.
+     * Captures the live viewport from the given page's bound view, if any.
+     *
+     * <p>Returns {@code null} if the page is not currently bound to a
+     * ViewHolder. Called by MedvixPdfActivity before navigation so the
+     * target page can be restored to the same viewport.
+     */
+    @Nullable
+    public ViewportState captureViewportFrom(int pageIndex) {
+        RecyclerView rv = this.attachedRecyclerView;
+        if (rv == null) return null;
+        RecyclerView.ViewHolder vh = rv.findViewHolderForAdapterPosition(pageIndex);
+        if (vh instanceof PageViewHolder) {
+            DocumentCanvasView page = ((PageViewHolder) vh).canvasView;
+            return new ViewportState(
+                    page.getZoomFactor(),
+                    page.getNormalizedPanX(),
+                    page.getNormalizedPanY());
+        }
+        return null;
+    }
+
+    /**
+     * Queues a one-shot viewport restore to be applied when {@code pageIndex}
+     * next binds. Also seeds the shared document-wide zoom/pan so sibling
+     * pages sync on their next apply.
+     */
+    public void enqueuePendingRestore(int pageIndex, @NonNull ViewportState state) {
+        if (pageIndex < 0 || pageIndex >= getItemCount()) return;
+        pendingRestoreByPage.put(pageIndex, state);
+        this.sharedZoomScale = clampZoom(state.zoom);
+        this.sharedNormalizedScrollX = clampNormalized(state.panX);
+        this.sharedNormalizedScrollY = clampNormalized(state.panY);
+    }
+
+    /**
+     * Backwards-compatible entry point for activity-state restore. Internally
+     * routed through {@link #pendingRestoreByPage}.
      */
     public void scheduleInitialViewportRestore(int targetPageIndex,
                                                float zoomScale,
                                                float normalizedScrollX,
                                                float normalizedScrollY) {
-        float clampedZoom = clampZoom(zoomScale);
-        this.sharedZoomScale = clampedZoom;
-        this.sharedNormalizedScrollX = clampNormalized(normalizedScrollX);
-        this.sharedNormalizedScrollY = clampNormalized(normalizedScrollY);
-
-        this.pendingRestorePageIndex = targetPageIndex;
-        this.pendingRestoreZoom = clampedZoom;
-        this.pendingRestoreNormX = this.sharedNormalizedScrollX;
-        this.pendingRestoreNormY = this.sharedNormalizedScrollY;
+        ViewportState state = new ViewportState(
+                clampZoom(zoomScale),
+                clampNormalized(normalizedScrollX),
+                clampNormalized(normalizedScrollY));
+        enqueuePendingRestore(targetPageIndex, state);
     }
 
-    /**
-     * Updates the shared zoom scale and horizontal pan offset for the entire
-     * document unit and immediately pushes the transform to all bound pages.
-     */
+    // ── Shared Viewport Propagation ──────────────────────────────────────────
+
     public void setViewportState(float zoomScale,
                                  float normalizedScrollX,
                                  float normalizedScrollY) {
         setViewportState(zoomScale, normalizedScrollX, normalizedScrollY, null);
     }
 
+    /**
+     * Updates the shared zoom scale and pan offsets for the entire document.
+     *
+     * <p>Fixed: {@code panYChanged} is now checked. Previously a
+     * vertical-only update (possible in horizontal-paged mode) was silently
+     * dropped by the early-return guard.
+     */
     public void setViewportState(float zoomScale,
                                  float normalizedScrollX,
                                  float normalizedScrollY,
@@ -171,16 +238,17 @@ public final class PdfPageAdapter extends RecyclerView.Adapter<PdfPageAdapter.Pa
 
         boolean zoomChanged = Math.abs(this.sharedZoomScale - clampedZoom) > 0.0005f;
         boolean panXChanged = Math.abs(this.sharedNormalizedScrollX - clampedX) > 0.0005f;
+        boolean panYChanged = Math.abs(this.sharedNormalizedScrollY - clampedY) > 0.0005f;
+
         this.sharedZoomScale = clampedZoom;
         this.sharedNormalizedScrollX = clampedX;
         this.sharedNormalizedScrollY = clampedY;
         this.fitMode = (clampedZoom > 1.01f) ? FitMode.CUSTOM_ZOOM : FitMode.FIT_WIDTH;
 
-        if (!zoomChanged && !panXChanged) {
+        if (!zoomChanged && !panXChanged && !panYChanged) {
             return;
         }
 
-        // 1. Update every other attached page synchronously in the same frame
         RecyclerView rv = this.attachedRecyclerView;
         if (rv != null) {
             int childCount = rv.getChildCount();
@@ -194,16 +262,12 @@ public final class PdfPageAdapter extends RecyclerView.Adapter<PdfPageAdapter.Pa
             }
         }
 
-        // 2. Sync any non-visible / scrap views when not actively pinching
         int count = getItemCount();
         if (sourceView == null && count > 0 && (rv == null || !rv.isComputingLayout())) {
             notifyItemRangeChanged(0, count, PAYLOAD_VIEWPORT);
         }
     }
 
-    /**
-     * Convenience helper for footer [-] / [+] / Reset / Fit-Width buttons.
-     */
     public void setSharedZoomScale(float zoomScale) {
         setViewportState(zoomScale, this.sharedNormalizedScrollX, this.sharedNormalizedScrollY);
     }
@@ -296,18 +360,23 @@ public final class PdfPageAdapter extends RecyclerView.Adapter<PdfPageAdapter.Pa
         view.setInkBrush(activeInkColor, activeInkWidthPt);
         applySearchStateToView(view, position);
 
-        if (position == pendingRestorePageIndex) {
-            float restoreZ = pendingRestoreZoom;
-            float restoreX = pendingRestoreNormX;
-            float restoreY = pendingRestoreNormY;
-            pendingRestorePageIndex = -1;
-            this.sharedZoomScale = clampZoom(restoreZ);
-            this.sharedNormalizedScrollX = clampNormalized(restoreX);
-            this.sharedNormalizedScrollY = clampNormalized(restoreY);
-            if (sharedZoomScale > 1.01f || restoreX > 0.001f || restoreY > 0.001f) {
-                view.restoreViewportNormalized(sharedZoomScale, sharedNormalizedScrollX, restoreY);
-            }
-        } else if (sharedZoomScale > 1.001f || Math.abs(sharedNormalizedScrollX - 0.5f) > 0.001f) {
+        // Drop prefetch tracking for this page: we are rendering it directly.
+        // Do NOT cancel any in-flight prefetch — its bitmap will land in the
+        // pool and this bind's own render will get a cache hit from it.
+        prefetchInFlight.remove(position);
+        activePrefetchTasks.remove(position);
+
+        // Apply pending per-page restore if queued (navigation / activity-restore).
+        ViewportState pending = pendingRestoreByPage.get(position);
+        if (pending != null) {
+            pendingRestoreByPage.remove(position);
+            this.sharedZoomScale = clampZoom(pending.zoom);
+            this.sharedNormalizedScrollX = clampNormalized(pending.panX);
+            this.sharedNormalizedScrollY = clampNormalized(pending.panY);
+            applySharedViewportToView(view, true);
+        } else if (sharedZoomScale > 1.001f
+                || Math.abs(sharedNormalizedScrollX - 0.5f) > 0.001f
+                || Math.abs(sharedNormalizedScrollY) > 0.001f) {
             applySharedViewportToView(view, true);
         }
     }
@@ -322,19 +391,29 @@ public final class PdfPageAdapter extends RecyclerView.Adapter<PdfPageAdapter.Pa
         }
 
         DocumentCanvasView view = holder.canvasView;
+        boolean contentTouched = false;
         for (Object payload : payloads) {
             if (PAYLOAD_THEME.equals(payload)) {
                 view.setReadingTheme(readingTheme);
+                contentTouched = true;
             } else if (PAYLOAD_SEARCH.equals(payload)) {
                 applySearchStateToView(view, position);
+                contentTouched = true;
             } else if (PAYLOAD_INTERACTION.equals(payload)) {
                 view.setInteractionMode(interactionMode);
                 view.setInkBrush(activeInkColor, activeInkWidthPt);
+                contentTouched = true;
             } else if (PAYLOAD_ANNOTATIONS.equals(payload)) {
-                view.invalidate();
+                contentTouched = true;
             } else if (PAYLOAD_VIEWPORT.equals(payload)) {
                 applySharedViewportToView(view, true);
+                contentTouched = true;
             }
+        }
+        // Guarantee a fresh draw after any payload change — never leave a
+        // rebound page with a stale visible frame.
+        if (contentTouched) {
+            view.invalidate();
         }
     }
 
@@ -347,6 +426,9 @@ public final class PdfPageAdapter extends RecyclerView.Adapter<PdfPageAdapter.Pa
 
     @Override
     public boolean onFailedToRecycleView(@NonNull PageViewHolder holder) {
+        // The view may have transient state (active drag / animation). We fully
+        // release all resources here so it is safe for RecyclerView to retry
+        // recycling — return true so the view is pooled instead of discarded.
         holder.canvasView.setViewerInteractionListener(null);
         holder.canvasView.unbind();
         return true;
@@ -413,10 +495,6 @@ public final class PdfPageAdapter extends RecyclerView.Adapter<PdfPageAdapter.Pa
         }
     }
 
-    /**
-     * Notifies a specific page (or all pages if pageIndex < 0) to redraw vector
-     * highlights/ink strokes after an Undo, Redo, or note edit in MedvixDocumentStore.
-     */
     public void notifyAnnotationsUpdated(int affectedPageIndex) {
         int count = getItemCount();
         if (count <= 0) return;
@@ -429,10 +507,6 @@ public final class PdfPageAdapter extends RecyclerView.Adapter<PdfPageAdapter.Pa
 
     // ── Search Highlight Propagation ─────────────────────────────────────────
 
-    /**
-     * Replaces all search match highlights across the document and updates
-     * affected pages in-place without re-rendering page bitmaps.
-     */
     public void setSearchMatches(@NonNull List<SearchMatch> allMatches,
                                  int activePageIndex,
                                  int activeMatchIndexOnPage) {
@@ -468,9 +542,6 @@ public final class PdfPageAdapter extends RecyclerView.Adapter<PdfPageAdapter.Pa
         }
     }
 
-    /**
-     * Moves the active orange search focus indicator to (pageIndex, matchIndexOnPage).
-     */
     public void setActiveSearchMatch(int pageIndex, int matchIndexOnPage) {
         int prevPage = this.activeSearchPageIndex;
         this.activeSearchPageIndex = pageIndex;
@@ -501,18 +572,15 @@ public final class PdfPageAdapter extends RecyclerView.Adapter<PdfPageAdapter.Pa
 
     // ── Adjacent-Page Prefetch Pipeline (+/- 2 Pages) ────────────────────────
 
-    /**
-     * Called by the host RecyclerView scroll listener whenever the primary visible
-     * page changes. Cancels out-of-window prefetches and pre-warms +/- 2 pages
-     * into BitmapMemoryPool.
-     */
     public void onFocusedPageChanged(int focusedPageIndex) {
         if (focusedPageIndex < 0 || focusedPageIndex >= getItemCount()) return;
         if (this.lastFocusedPageIndex == focusedPageIndex) return;
         this.lastFocusedPageIndex = focusedPageIndex;
 
         RecyclerView rv = this.attachedRecyclerView;
-        if (rv != null && (sharedZoomScale > 1.001f || Math.abs(sharedNormalizedScrollX - 0.5f) > 0.001f)) {
+        if (rv != null
+                && (sharedZoomScale > 1.001f
+                || Math.abs(sharedNormalizedScrollX - 0.5f) > 0.001f)) {
             int childCount = rv.getChildCount();
             for (int i = 0; i < childCount; i++) {
                 if (rv.getChildAt(i) instanceof DocumentCanvasView) {
@@ -531,24 +599,25 @@ public final class PdfPageAdapter extends RecyclerView.Adapter<PdfPageAdapter.Pa
         int minPage = Math.max(0, centerPage - PREFETCH_RADIUS_PAGES);
         int maxPage = Math.min(total - 1, centerPage + PREFETCH_RADIUS_PAGES);
 
-        // 1. Cancel any active prefetch outside the [center - 2 .. center + 2] window
+        // 1. Cancel any active prefetch outside the [center - 2 .. center + 2] window.
         for (int i = activePrefetchTasks.size() - 1; i >= 0; i--) {
             int p = activePrefetchTasks.keyAt(i);
             if (p < minPage || p > maxPage || p == centerPage) {
                 TaskHandle handle = activePrefetchTasks.valueAt(i);
                 if (handle != null) handle.cancel();
                 activePrefetchTasks.removeAt(i);
+                prefetchInFlight.remove(p);
             }
         }
 
-        // 2. Prioritize forward reading direction first (+1, -1, +2, -2)
+        // 2. Prioritize forward reading direction first (+1, -1, +2, -2).
         int[] offsets = { 1, -1, 2, -2 };
         for (int offset : offsets) {
             int targetPage = centerPage + offset;
             if (targetPage < minPage || targetPage > maxPage) continue;
             if (pdfEngine.isPageLockedByPreview(targetPage)) continue;
             if (activePrefetchTasks.get(targetPage) != null) continue;
-
+            if (prefetchInFlight.contains(targetPage)) continue;
             prefetchSinglePage(targetPage);
         }
     }
@@ -572,20 +641,26 @@ public final class PdfPageAdapter extends RecyclerView.Adapter<PdfPageAdapter.Pa
                 .setHighPriority(false)
                 .build();
 
-        // If already cached in BitmapMemoryPool, release our probe lease immediately
+        // If already cached, release the probe lease and bail out.
         ManagedBitmap alreadyCached = pdfEngine.acquireCachedBitmap(req);
         if (alreadyCached != null) {
             alreadyCached.release();
             return;
         }
 
+        // Claim the in-flight slot BEFORE scheduling so a second entry
+        // (e.g. from scheduleAdjacentPrefetch being called in the same frame)
+        // sees it and skips.
+        prefetchInFlight.add(pageIndex);
+
         TaskHandle handle = pdfEngine.renderAsync(req, new PdfDocumentEngine.RenderCallback() {
             @Override
             public void onRenderSuccess(@NonNull PdfDocumentEngine.RenderRequest request,
                                         @NonNull ManagedBitmap bitmapLease) {
                 activePrefetchTasks.remove(request.pageIndex);
-                // Release our prefetch lease immediately: the bitmap stays warm inside
-                // BitmapMemoryPool's LruCache (refCount == 1) for instant page binding.
+                prefetchInFlight.remove(request.pageIndex);
+                // Release immediately: the bitmap stays warm in BitmapMemoryPool
+                // (refCount == 1) for instant page binding later.
                 bitmapLease.release();
             }
 
@@ -593,6 +668,7 @@ public final class PdfPageAdapter extends RecyclerView.Adapter<PdfPageAdapter.Pa
             public void onRenderError(@NonNull PdfDocumentEngine.RenderRequest request,
                                       @NonNull Throwable error) {
                 activePrefetchTasks.remove(request.pageIndex);
+                prefetchInFlight.remove(request.pageIndex);
             }
         });
 
@@ -607,6 +683,7 @@ public final class PdfPageAdapter extends RecyclerView.Adapter<PdfPageAdapter.Pa
             }
         }
         activePrefetchTasks.clear();
+        prefetchInFlight.clear();
     }
 
     // ── LayoutParams & Cleanup ───────────────────────────────────────────────
@@ -635,11 +712,9 @@ public final class PdfPageAdapter extends RecyclerView.Adapter<PdfPageAdapter.Pa
         view.setLayoutParams(lp);
     }
 
-    /**
-     * Cancels all pending prefetch work and clears transient adapter state.
-     */
     public void shutdown() {
         cancelAllPrefetches();
+        pendingRestoreByPage.clear();
         searchMatchesByPage.clear();
         interactionListener = null;
     }

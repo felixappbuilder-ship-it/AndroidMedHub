@@ -26,7 +26,12 @@ import android.view.ScaleGestureDetector;
 import android.view.View;
 import android.view.ViewParent;
 import android.view.animation.DecelerateInterpolator;
+import android.widget.Magnifier;
 import android.widget.OverScroller;
+
+import androidx.core.view.NestedScrollingChild2;
+import androidx.core.view.NestedScrollingChildHelper;
+import androidx.core.view.ViewCompat;
 
 import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
@@ -71,7 +76,7 @@ import java.util.concurrent.Executors;
  *  - Interactive finger/stylus Pen, Highlighter, Eraser, and native PDF text
  *    selection with draggable start/end handles.
  */
-public class DocumentCanvasView extends View {
+public class DocumentCanvasView extends View implements NestedScrollingChild2 {
 
     // ── Constants ────────────────────────────────────────────────────────────
 
@@ -85,6 +90,16 @@ public class DocumentCanvasView extends View {
     private static final int MAX_BASE_BITMAP_PX         = 2048;
     private static final float HANDLE_HIT_RADIUS_DP     = 22f;
     private static final float ERASER_RADIUS_DP         = 16f;
+
+    // ── Selection magnifier & finger offset (API 28+) ────────────────────────
+    private static final float MAGNIFIER_ZOOM             = 1.8f;
+    private static final int   MAGNIFIER_SIZE_DP          = 120;
+    private static final float MAGNIFIER_FINGER_OFFSET_DP = 48f;
+    private static final float SELECTION_HANDLE_OFFSET_DP = 32f;
+
+    // Minimum effective scale required for the child to claim a scroll delta.
+    // Below this we forward every delta to the parent RecyclerView.
+    private static final float PAN_ZOOM_THRESHOLD         = 1.01f;
 
     // ── Interaction Modes & Listener Contracts ───────────────────────────────
 
@@ -160,6 +175,21 @@ public class DocumentCanvasView extends View {
     @Nullable private ImageDocumentEngine.TaskHandle activeImgBaseTask;
     @Nullable private ImageDocumentEngine.TaskHandle activeImgTileTask;
     @Nullable private ImageDocumentEngine.TaskHandle activeAnimTask;
+
+    // Base-render generation counter — guards against stale render callbacks
+    // landing after a bind/rebind/size-change.
+    private long baseRenderGeneration = 0L;
+    @Nullable private Runnable pendingBaseRenderRunnable;
+
+    // ── Selection magnifier state ────────────────────────────────────────────
+    @Nullable private Magnifier selectionMagnifier;
+    private float   magnifierFingerOffsetPx;
+    private int     magnifierSizePx;
+    private float   selectionHandleOffsetPx;
+    private boolean selectionHandleDragActive;
+
+    // ── Nested scrolling (two-axis pan + parent hand-off) ────────────────────
+    @Nullable private NestedScrollingChildHelper nestedScrollingChildHelper;
 
     // ── Zoom, Pan & Fling Physics ────────────────────────────────────────────
 
@@ -263,6 +293,20 @@ public class DocumentCanvasView extends View {
         this.gestureDetector.setIsLongpressEnabled(true);
 
         initPaints();
+        initSelectionEnhancements();
+        initNestedScrolling();
+    }
+
+    private void initSelectionEnhancements() {
+        final float density = getResources().getDisplayMetrics().density;
+        magnifierFingerOffsetPx = MAGNIFIER_FINGER_OFFSET_DP * density;
+        magnifierSizePx         = Math.round(MAGNIFIER_SIZE_DP * density);
+        selectionHandleOffsetPx = SELECTION_HANDLE_OFFSET_DP * density;
+    }
+
+    private void initNestedScrolling() {
+        nestedScrollingChildHelper = new NestedScrollingChildHelper(this);
+        nestedScrollingChildHelper.setNestedScrollingEnabled(true);
     }
 
     private void initPaints() {
@@ -463,12 +507,33 @@ public class DocumentCanvasView extends View {
         clearTextSelection(false);
         currentStrokePointsPt.clear();
         isDrawingStroke = false;
+
+        dismissSelectionMagnifier();
+        selectionMagnifier = null;
+        selectionHandleDragActive = false;
+
+        baseRenderGeneration++;         // invalidate any outstanding render callback
+        pendingBaseRenderRunnable = null;
     }
 
     @Override
     protected void onDetachedFromWindow() {
+        // RecyclerView can temporarily detach a view and reattach it without
+        // rebinding. Do NOT unbind here — cancel only transient operations.
+        // Permanent cleanup happens in PdfPageAdapter.onViewRecycled() -> unbind().
+        if (zoomAnimator != null) {
+            zoomAnimator.cancel();
+            zoomAnimator = null;
+        }
+        scroller.abortAnimation();
+        removeCallbacks(debouncedTileRunnable);
+        if (pendingBaseRenderRunnable != null) {
+            removeCallbacks(pendingBaseRenderRunnable);
+            pendingBaseRenderRunnable = null;
+        }
+        dismissSelectionMagnifier();
+        selectionHandleDragActive = false;
         super.onDetachedFromWindow();
-        unbind();
     }
 
     // ── State Setters (Theme, Rotation, Zoom, Mode, Search) ──────────────────
@@ -479,6 +544,24 @@ public class DocumentCanvasView extends View {
 
     public float getZoomFactor() {
         return zoomFactor;
+    }
+
+    /**
+     * Normalized horizontal scroll [0..1]. Used by PdfPageAdapter.captureViewportFrom()
+     * to persist viewport state across page navigation.
+     */
+    public float getNormalizedPanX() {
+        float scale = getEffectiveScale();
+        float contentW = getRotatedLogicalWidth() * scale;
+        float maxScrollX = Math.max(1f, contentW - getWidth());
+        return clamp(-panOffsetX / maxScrollX, 0f, 1f);
+    }
+
+    public float getNormalizedPanY() {
+        float scale = getEffectiveScale();
+        float contentH = getRotatedLogicalHeight() * scale;
+        float maxScrollY = Math.max(1f, contentH - getHeight());
+        return clamp(-panOffsetY / maxScrollY, 0f, 1f);
     }
 
     public void setReadingTheme(@NonNull ReadingTheme theme) {
@@ -585,6 +668,8 @@ public class DocumentCanvasView extends View {
         selectionAnchorPdfPt = null;
         selectionFocusPdfPt = null;
         draggingHandleMode = HANDLE_NONE;
+        selectionHandleDragActive = false;
+        dismissSelectionMagnifier();
         if (hadSelection) {
             invalidate();
             if (notifyListener && interactionListener != null) {
@@ -787,10 +872,11 @@ public class DocumentCanvasView extends View {
     // ── Asynchronous Base & Crisp Tile Rendering ─────────────────────────────
 
     private void requestPdfBaseRender() {
-        PdfDocumentEngine engine = this.pdfEngine;
+        final PdfDocumentEngine engine = this.pdfEngine;
         if (engine == null || previewLocked) return;
 
         cancelTask(activePdfBaseTask);
+        final long myGeneration = ++baseRenderGeneration;
 
         float rotW = Math.max(1f, getRotatedLogicalWidth());
         float rotH = Math.max(1f, getRotatedLogicalHeight());
@@ -818,11 +904,12 @@ public class DocumentCanvasView extends View {
             @Override
             public void onRenderSuccess(@NonNull PdfDocumentEngine.RenderRequest request,
                                         @NonNull ManagedBitmap bitmapLease) {
-                if (pdfEngine != engine || pageIndex != request.pageIndex) {
+                if (myGeneration != baseRenderGeneration
+                        || pdfEngine != engine
+                        || pageIndex != request.pageIndex) {
                     bitmapLease.release();
                     return;
                 }
-                // Update exact page dimensions if measured for the first time
                 try {
                     PageMetrics exact = engine.getPageMetrics(pageIndex);
                     if (Math.abs(exact.rawWidthPt - rawLogicalWidth) > 0.5f
@@ -835,6 +922,10 @@ public class DocumentCanvasView extends View {
                 } catch (IOException ignored) {
                 }
 
+                if (myGeneration != baseRenderGeneration) {
+                    bitmapLease.release();
+                    return;
+                }
                 replaceBaseBitmap(bitmapLease);
                 invalidate();
                 if (zoomFactor >= TILE_TRIGGER_ZOOM) {
@@ -1275,16 +1366,23 @@ public class DocumentCanvasView extends View {
         }
 
         if (firstScreenRect != null && lastScreenRect != null) {
-            float r = dpToPx(7f);
-            // Start handle (top-left tear-drop)
+            // The handle bubbles are lifted during an active drag so the fingertip
+            // doesn't cover them. Selection rects and PDF endpoints are unchanged;
+            // only the drawn handle position moves.
+            final float lift = selectionHandleDragActive ? selectionHandleOffsetPx : 0f;
+            final float r = dpToPx(7f);
+
+            // Start handle
             canvas.drawLine(firstScreenRect.left, firstScreenRect.top,
                     firstScreenRect.left, firstScreenRect.bottom, selectionHandlePaint);
-            canvas.drawCircle(firstScreenRect.left, firstScreenRect.top - r * 0.6f, r, selectionHandlePaint);
+            canvas.drawCircle(firstScreenRect.left,
+                    firstScreenRect.top - r * 0.6f - lift, r, selectionHandlePaint);
 
-            // End handle (bottom-right tear-drop)
+            // End handle
             canvas.drawLine(lastScreenRect.right, lastScreenRect.top,
                     lastScreenRect.right, lastScreenRect.bottom, selectionHandlePaint);
-            canvas.drawCircle(lastScreenRect.right, lastScreenRect.bottom + r * 0.6f, r, selectionHandlePaint);
+            canvas.drawCircle(lastScreenRect.right,
+                    lastScreenRect.bottom + r * 0.6f - lift, r, selectionHandlePaint);
         }
     }
 
@@ -1474,10 +1572,18 @@ public class DocumentCanvasView extends View {
 
             if (Math.hypot(x - first.left, y - first.top) <= hitRadius) {
                 draggingHandleMode = HANDLE_START;
+                selectionHandleDragActive = true;
+                ViewParent parent = getParent();
+                if (parent != null) parent.requestDisallowInterceptTouchEvent(true);
+                showOrUpdateSelectionMagnifier(event);
                 return true;
             }
             if (Math.hypot(x - last.right, y - last.bottom) <= hitRadius) {
                 draggingHandleMode = HANDLE_END;
+                selectionHandleDragActive = true;
+                ViewParent parent = getParent();
+                if (parent != null) parent.requestDisallowInterceptTouchEvent(true);
+                showOrUpdateSelectionMagnifier(event);
                 return true;
             }
             return false;
@@ -1500,11 +1606,14 @@ public class DocumentCanvasView extends View {
             if (selectionAnchorPdfPt != null && selectionFocusPdfPt != null) {
                 runAsyncTextSelection(selectionAnchorPdfPt, selectionFocusPdfPt, false);
             }
+            showOrUpdateSelectionMagnifier(event);
             return true;
         }
 
         if (action == MotionEvent.ACTION_UP || action == MotionEvent.ACTION_CANCEL) {
             draggingHandleMode = HANDLE_NONE;
+            selectionHandleDragActive = false;
+            dismissSelectionMagnifier();
             if (activeSelection != null && interactionListener != null) {
                 interactionListener.onTextSelected(
                         this, pageIndex, activeSelection, computeSelectionUnionScreenRect(activeSelection));
@@ -1513,6 +1622,31 @@ public class DocumentCanvasView extends View {
         }
 
         return false;
+    }
+
+    // ── Selection magnifier helpers ──────────────────────────────────────────
+
+    private void showOrUpdateSelectionMagnifier(@NonNull MotionEvent event) {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.P) return;
+        if (getWidth() == 0 || getHeight() == 0) return;
+
+        if (selectionMagnifier == null) {
+            selectionMagnifier = new Magnifier(this);
+            selectionMagnifier.setSize(magnifierSizePx, magnifierSizePx);
+            selectionMagnifier.setZoom(MAGNIFIER_ZOOM);
+        }
+        final float half  = magnifierSizePx / 2f;
+        final float tx    = event.getX();
+        final float ty    = event.getY() - magnifierFingerOffsetPx;
+        final float safeX = Math.max(half, Math.min(tx, getWidth()  - half));
+        final float safeY = Math.max(half, Math.min(ty, getHeight() - half));
+        selectionMagnifier.show(safeX, safeY);
+    }
+
+    private void dismissSelectionMagnifier() {
+        if (selectionMagnifier != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            selectionMagnifier.dismiss();
+        }
     }
 
     private void runAsyncTextSelection(@NonNull PointF startPt,
@@ -1714,47 +1848,42 @@ public class DocumentCanvasView extends View {
                                 @NonNull MotionEvent e2,
                                 float distanceX,
                                 float distanceY) {
-            if (zoomFactor <= 1.01f) {
-                // Unzoomed: allow parent RecyclerView to handle vertical/horizontal page scrolling
+            // Unzoomed: parent RecyclerView owns the whole gesture.
+            if (zoomFactor <= PAN_ZOOM_THRESHOLD) {
                 ViewParent parent = getParent();
-                if (parent != null) {
-                    parent.requestDisallowInterceptTouchEvent(false);
-                }
+                if (parent != null) parent.requestDisallowInterceptTouchEvent(false);
                 return false;
             }
 
-            if (!standaloneFitPageMode) {
-                // Continuous vertical scroll mode: vertical scrolling stays in RecyclerView,
-                // while horizontal panning updates synchronously across all pages.
-                boolean mostlyVertical = Math.abs(distanceY) > Math.abs(distanceX);
-                ViewParent parent = getParent();
-                if (parent != null) {
-                    parent.requestDisallowInterceptTouchEvent(!mostlyVertical);
-                }
-                if (mostlyVertical) {
-                    return false;
-                }
-                panOffsetX -= distanceX;
-                clampPanOffsets();
-                notifyViewportChanged();
-                invalidate();
-                return true;
-            }
+            // Zoomed: apply BOTH axes simultaneously (true diagonal panning).
+            final float oldPanX = panOffsetX;
+            final float oldPanY = panOffsetY;
 
-            float prevX = panOffsetX;
-            float prevY = panOffsetY;
             panOffsetX -= distanceX;
             panOffsetY -= distanceY;
             clampPanOffsets();
 
-            // Hand off to parent RecyclerView if user hits the vertical/horizontal page boundary
-            boolean hitBoundary = (Math.abs(panOffsetX - prevX) < 0.5f && Math.abs(distanceX) > Math.abs(distanceY))
-                    || (Math.abs(panOffsetY - prevY) < 0.5f && Math.abs(distanceY) >= Math.abs(distanceX));
+            final float consumedX = Math.abs(panOffsetX - oldPanX);
+            final float consumedY = Math.abs(panOffsetY - oldPanY);
+            final float unconsumedX = Math.abs(distanceX) - consumedX;
+            final float unconsumedY = Math.abs(distanceY) - consumedY;
+
+            // Hand off to the parent when the child cannot consume a meaningful
+            // portion on that axis. Any non-trivial unconsumed delta on either
+            // axis is enough to start a parent scroll — this preserves diagonal
+            // edge transitions across page boundaries.
+            boolean parentShouldScroll =
+                    (Math.abs(distanceX) > 1f && unconsumedX > 0.5f)
+                    || (Math.abs(distanceY) > 1f && unconsumedY > 0.5f);
+
             ViewParent parent = getParent();
             if (parent != null) {
-                parent.requestDisallowInterceptTouchEvent(!hitBoundary);
+                parent.requestDisallowInterceptTouchEvent(!parentShouldScroll);
             }
 
+            if (!standaloneFitPageMode) {
+                notifyViewportChanged();
+            }
             invalidate();
             return true;
         }
@@ -1852,5 +1981,58 @@ public class DocumentCanvasView extends View {
     private static float clamp(float val, float min, float max) {
         if (Float.isNaN(val) || Float.isInfinite(val)) return min;
         return Math.max(min, Math.min(max, val));
+    }
+
+    // ── NestedScrollingChild2 (declared for adapter interop; onScroll drives panning) ─
+
+    @Override
+    public void setNestedScrollingEnabled(boolean enabled) {
+        if (nestedScrollingChildHelper != null) {
+            nestedScrollingChildHelper.setNestedScrollingEnabled(enabled);
+        }
+    }
+
+    @Override
+    public boolean isNestedScrollingEnabled() {
+        return nestedScrollingChildHelper != null
+                && nestedScrollingChildHelper.isNestedScrollingEnabled();
+    }
+
+    @Override
+    public boolean startNestedScroll(int axes, int type) {
+        return nestedScrollingChildHelper != null
+                && nestedScrollingChildHelper.startNestedScroll(axes, type);
+    }
+
+    @Override
+    public void stopNestedScroll(int type) {
+        if (nestedScrollingChildHelper != null) {
+            nestedScrollingChildHelper.stopNestedScroll(type);
+        }
+    }
+
+    @Override
+    public boolean hasNestedScrollingParent(int type) {
+        return nestedScrollingChildHelper != null
+                && nestedScrollingChildHelper.hasNestedScrollingParent(type);
+    }
+
+    @Override
+    public boolean dispatchNestedScroll(int dxConsumed, int dyConsumed,
+                                        int dxUnconsumed, int dyUnconsumed,
+                                        @Nullable int[] offsetInWindow, int type) {
+        return nestedScrollingChildHelper != null
+                && nestedScrollingChildHelper.dispatchNestedScroll(
+                        dxConsumed, dyConsumed, dxUnconsumed, dyUnconsumed,
+                        offsetInWindow, type);
+    }
+
+    @Override
+    public boolean dispatchNestedPreScroll(int dx, int dy,
+                                           @Nullable int[] consumed,
+                                           @Nullable int[] offsetInWindow, int type) {
+        return nestedScrollingChildHelper != null
+                && nestedScrollingChildHelper.dispatchNestedPreScroll(
+                        dx, dy, consumed, offsetInWindow, type);
     }
 }

@@ -1,75 +1,46 @@
 // frontend-user/scripts/viewer.js
 
 /**
- * Universal Document Viewer - Entry Point (Hybrid Native Android + Web/PWA)
+ * Universal Document Viewer - Entry Point (Native Android Only)
  * ============================================================================
  *
- * Public facade of the viewer subsystem. Shared by two pages:
+ * Public facade of the viewer subsystem. All PDF and image rendering is
+ * performed by the native Android MedvixPdfActivity via the Capacitor
+ * `MedvixPdfViewer` plugin. There is no Web/PWA PDF engine in this build:
+ * `./viewer/core.js` and `./viewer/ui-internal.js` are never imported, no
+ * DOM chrome is mounted, and no JS PDF renderer is loaded.
  *
- *   * pages/viewer.html            - dedicated page for external files.
- *                                    No auth. Drains a pending file on init.
+ * Routing paths:
  *
- *   * pages/resource-browser.html  - catalogue page. Opens catalogue
- *                                    resources in the native Android viewer
- *                                    (on Capacitor Android) or an embedded
- *                                    DOM overlay (on Web/PWA).
+ *   Catalogue resource tap
+ *     → resource-browser.js::showViewer
+ *     → viewer.showEmbeddedViewer(docId, title, fileType, opts)
+ *     → plugin.openDocument({ resourceId, ... }) → MedvixPdfActivity
  *
- * Dual-Path Execution Model:
- *   1. Native Android (Capacitor + MedvixPdfViewer plugin):
- *      Routes directly to native MedvixPdfActivity via zero-copy file/URI
- *      resolution (MedvixStorageResolver). Never mounts the 32-ID DOM viewer,
- *      never reads files into JS Blobs, and never dynamically imports
- *      ./viewer/core.js or ./viewer/ui-internal.js.
+ *   External ACTION_VIEW (cold start / warm start)
+ *     → MainActivity / plugin 'externalDocumentOpened' listener
+ *     → viewer._openExternalPayloadNative → plugin.openDocument({ uri|path })
  *
- *   2. Web / PWA Fallback:
- *      Dynamically imports ./viewer/core.js and ./viewer/ui-internal.js on
- *      demand and mounts the full HTML5 Canvas + Web Worker viewer.
+ *   sessionStorage intent queue
+ *     → viewer.openPendingFile() (called from pages/viewer.js::init)
+ *     → plugin.openDocument({ uri|path }) → MedvixPdfActivity
  *
- * Public exports:
- *   * loadDocumentInPage(docId)                             -> Promise<void>
- *   * openDocument(docId, title?, fileType?, opts?)         -> Promise<void>
- *   * showEmbeddedViewer(docId, title?, fileType?, opts?)   -> Promise<void>
- *   * closeEmbeddedViewer()                                 -> void
- *   * openDocumentModal(docId)                              -> Promise<void>  (legacy alias)
- *   * openPendingFile()                                     -> boolean       (host-page hook)
- *   * isNativeViewerAvailable()                             -> boolean
- *   * getNativeDocumentInfo(params)                         -> Promise<object>
- *   * getNativeThumbnailUrl(params, maxDimension?)          -> Promise<string|null>
- *   * exportNativeAnnotations(params)                       -> Promise<object|null>
+ *   <input type="file"> / drag-drop
+ *     → viewer._handleLocalFileOpen(file)
+ *     → Capacitor Filesystem.writeFile(CACHE)
+ *     → plugin.openDocument({ absolutePath }) → MedvixPdfActivity
  *
- * `opts` carries hint flags for the load:
- *   * previewMode: boolean - cap rendered pages to 10% and show a subscribe
- *     CTA after the last preview page. Set by resource-browser.js for premium
- *     catalogue resources opened without an active subscription. Never set by
- *     external-file paths (file picker, Android ACTION_VIEW intent).
- *   * initialPage: number  - optional 0-based page index jump target.
- *
- * ═══════════════════════════════════════════════════════════════════════════
- * ASYNC FAILURE PROPAGATION
- *
- *   The whole open-document chain is awaitable:
- *
- *     resource-browser.js Open handler
- *       → viewer.openDocument(id, title, type, { previewMode })
- *       → window.showViewer(...)  (set to resource-browser.js::showViewer)
- *       → viewer.showEmbeddedViewer(...)
- *       → native MedvixPdfViewer.openDocument(...) OR _loadDocumentIntoEmbedded(...)
- *
- *   Every hop returns a Promise that resolves when the load completes (or when
- *   the native viewer Activity closes) and rejects when pre-load checks fail
- *   (missing offline file, failed download, initialization error).
- *
- *   showEmbeddedViewer is written as a plain (non-async) function that returns
- *   the load Promise directly while attaching a silent `.catch(() => {})` so
- *   legacy fire-and-forget callers do not trigger unhandled-rejection warnings,
- *   while awaiting callers still receive the rejection.
- * ═══════════════════════════════════════════════════════════════════════════
- *
- * Design constraints:
- *   * Zero import-time side effects. All wiring happens on demand.
- *   * No static imports of ./viewer/core.js or ./viewer/ui-internal.js so
- *     Android WebView never parses or allocates memory for unused JS engines.
- *   * Every rendered error message is escaped via _escapeHtml.
+ * Public exports (unchanged surface):
+ *   * loadDocumentInPage(docId)
+ *   * openDocument(docId, title?, fileType?, opts?)
+ *   * showEmbeddedViewer(docId, title?, fileType?, opts?)
+ *   * closeEmbeddedViewer()
+ *   * openDocumentModal(docId)
+ *   * openPendingFile()
+ *   * isNativeViewerAvailable()
+ *   * getNativeDocumentInfo(params)
+ *   * getNativeThumbnailUrl(params, maxDimension?)
+ *   * exportNativeAnnotations(params)
  *
  * @module viewer
  */
@@ -89,23 +60,11 @@ import * as router from './router.js';
 // MODULE-PRIVATE STATE
 // ============================================================================
 
-/** Cached reference to Capacitor MedvixPdfViewer plugin (undefined = unprobed). @private */
+/** Cached Capacitor MedvixPdfViewer plugin (undefined = unprobed). @private */
 let _nativePlugin;
 
-/** True once Capacitor plugin listeners (e.g. externalDocumentOpened) are attached. @private */
+/** True once Capacitor plugin listeners (e.g. externalDocumentOpened) are wired. @private */
 let _nativeListenersWired = false;
-
-/** Lazily loaded ./viewer/ui-internal.js namespace (Web/PWA fallback only). @private */
-let _uiInternal = null;
-
-/** Singleton core instance (Web/PWA fallback only). @private */
-let _core = null;
-
-/** Singleton core Events enum cache (Web/PWA fallback only). @private */
-let _coreEvents = null;
-
-/** Singleton core CONFIG cache (Web/PWA fallback only). @private */
-let _coreConfig = null;
 
 /** The docId currently being displayed, if any. @private @type {string|null} */
 let _currentDocId = null;
@@ -113,34 +72,11 @@ let _currentDocId = null;
 /** True when the current document came from a local/external file. @private */
 let _isLocalFile = false;
 
-/** App-level bus subscription unsubscribe functions. @private @type {Array<() => void>} */
-let _appSubscriptions = [];
-
 /**
- * Singleton promise for the Web core init sequence. Prevents concurrent entry
- * calls from double-constructing the core.
- * @private
- * @type {Promise<any>|null}
- */
-let _coreInitPromise = null;
-
-/**
- * A File object awaiting a viewer host page. Set when a user-selected File
- * (file input, drag-drop) arrives before the viewer chrome is mounted. File
- * objects cannot be serialized to sessionStorage, so they live here until
- * `openPendingFile()` drains them.
+ * sessionStorage key used to stash a native FileOpen / ACTION_VIEW payload
+ * between the page that received it and the page that drains it on init.
  *
- * @private
- * @type {File|null}
- */
-let _pendingLocalFile = null;
-
-/**
- * sessionStorage key used to stash a native FileOpen payload between the
- * page that received it and the viewer page that will load it.
- *
- * @private
- * @constant {string}
+ * @private @constant {string}
  */
 const PENDING_FILE_KEY = 'pendingFileOpen';
 
@@ -255,6 +191,10 @@ function _wireNativePluginListeners(plugin) {
   } catch { /* ignore */ }
 }
 
+// ============================================================================
+// 2. PUBLIC CAPABILITY / METADATA QUERIES
+// ============================================================================
+
 /**
  * True when the native Android `MedvixPdfViewer` engine is available.
  *
@@ -326,116 +266,8 @@ export async function exportNativeAnnotations(params) {
 }
 
 // ============================================================================
-// 2. LAZY WEB ENGINE & UI-INTERNAL LOADERS (Web/PWA Fallback Only)
+// 3. HELPERS
 // ============================================================================
-
-/**
- * Lazily import `./viewer/ui-internal.js` only when the Web/PWA DOM viewer
- * path is actually needed. Never executed on native Android.
- *
- * @private
- * @returns {Promise<any>}
- */
-async function _ensureUiInternal() {
-  if (_uiInternal) return _uiInternal;
-  _uiInternal = await import('./viewer/ui-internal.js');
-  return _uiInternal;
-}
-
-/**
- * Return the singleton Web viewer core, dynamically importing `./viewer/core.js`
- * and initialising it on first call. Concurrent calls share a single promise.
- * Never executed on native Android.
- *
- * @private
- * @returns {Promise<any>}
- */
-function _ensureCore() {
-  if (_coreInitPromise) return _coreInitPromise;
-
-  _coreInitPromise = (async () => {
-    const [coreMod] = await Promise.all([
-      import('./viewer/core.js'),
-      _ensureUiInternal(),
-    ]);
-
-    const { createCore, Events, CONFIG } = coreMod;
-    _coreEvents = Events;
-    _coreConfig = CONFIG;
-
-    const core = createCore();
-    _core = core;
-    await core.init();
-    _wireAppSubscriptions(core, Events);
-    _maybeInstallDebugShortcut(CONFIG);
-    return core;
-  })();
-
-  _coreInitPromise.catch(() => {
-    _coreInitPromise = null;
-  });
-
-  return _coreInitPromise;
-}
-
-/**
- * Register app-level bus subscriptions for the Web viewer core.
- *
- * @private
- * @param {any} core
- * @param {any} Events
- */
-function _wireAppSubscriptions(core, Events) {
-  const bus = core.getBus();
-
-  _appSubscriptions.push(bus.on(Events.NAV_BACK_REQUESTED, () => {
-    _handleBack();
-  }));
-
-  _appSubscriptions.push(bus.on(Events.LOCAL_FILE_OPEN_REQUESTED, (payload) => {
-    if (!payload || !payload.file) return;
-    _handleLocalFileOpen(payload.file).catch(() => { /* handled internally */ });
-  }));
-
-  _appSubscriptions.push(bus.on(Events.PREVIEW_SUBSCRIBE_REQUESTED, () => {
-    try { router.navigateTo('subscription'); } catch { /* ignore */ }
-  }));
-}
-
-/**
- * @private
- * @param {any} CONFIG
- */
-function _maybeInstallDebugShortcut(CONFIG) {
-  if (!CONFIG || !CONFIG.DEBUG_VIEWER) return;
-  try {
-    if (typeof window !== 'undefined') {
-      window.__viewer = {
-        ...__debug,
-        openPendingFile,
-      };
-    }
-  } catch { /* ignore */ }
-}
-
-// ============================================================================
-// 3. ENVIRONMENT, MIME & HTML ESCAPE HELPERS
-// ============================================================================
-
-/**
- * Escape HTML special characters for safe error rendering.
- * @private
- * @param {string} str
- * @returns {string}
- */
-function _escapeHtml(str) {
-  return String(str)
-    .replace(/&/g, '&amp;')
-    .replace(/</g, '&lt;')
-    .replace(/>/g, '&gt;')
-    .replace(/"/g, '&quot;')
-    .replace(/'/g, '&#39;');
-}
 
 /**
  * Normalize an extension or MIME hint into a valid MIME type string.
@@ -458,60 +290,51 @@ function _resolveMimeType(fileTypeOrExt, fallbackMime = null) {
 }
 
 /**
- * True when the DOM is fully parsed and safe to query.
+ * Extract the lowercased extension from a file name, or null.
  * @private
- * @returns {boolean}
+ * @param {string|null|undefined} name
+ * @returns {string|null}
  */
-function _domReady() {
-  return typeof document !== 'undefined' && document.readyState !== 'loading';
+function _fileExtension(name) {
+  if (!name || typeof name !== 'string') return null;
+  const parts = name.split('.');
+  return parts.length > 1 ? parts.pop().toLowerCase() : null;
 }
 
 /**
- * Resolve once the DOM is ready. No-op when already ready.
+ * Escape unsafe characters from a file name before writing it to the cache.
  * @private
- * @returns {Promise<void>}
+ * @param {string} name
+ * @returns {string}
  */
-function _waitForDom() {
-  if (_domReady()) return Promise.resolve();
-  return new Promise((resolve) => {
-    document.addEventListener('DOMContentLoaded', () => resolve(), { once: true });
-  });
+function _sanitizeFileName(name) {
+  return String(name || 'document')
+    .replace(/[^a-zA-Z0-9._-]/g, '_')
+    .slice(0, 120) || 'document';
 }
 
 /**
- * True when the Web viewer chrome (#viewer with its 32 IDs) is mounted in DOM.
+ * Encode a browser File as base64 for Capacitor Filesystem.writeFile.
+ * Chunked to avoid "Maximum call stack size exceeded" on large files.
  * @private
- * @returns {boolean}
+ * @param {File|Blob} file
+ * @returns {Promise<string>}
  */
-function _chromeMounted() {
-  try {
-    if (_uiInternal && typeof _uiInternal.refreshElementCache === 'function') {
-      const els = _uiInternal.refreshElementCache();
-      return !!(els && els.main);
-    }
-    return typeof document !== 'undefined' && !!document.getElementById('viewer');
-  } catch {
-    return false;
+async function _blobToBase64(file) {
+  const buf = await file.arrayBuffer();
+  const bytes = new Uint8Array(buf);
+  let binary = '';
+  const chunkSize = 0x8000;
+  for (let i = 0; i < bytes.length; i += chunkSize) {
+    const chunk = bytes.subarray(i, i + chunkSize);
+    binary += String.fromCharCode.apply(null, chunk);
   }
+  return btoa(binary);
 }
 
 /**
- * Mount the Web viewer chrome and clear any residue from a previous document.
- * @private
- * @param {any} uiMod
- * @param {any} core
- */
-function _prepareChromeForFileOpen(uiMod, core) {
-  try { uiMod.mountChrome(core); } catch { /* ignore */ }
-  try { uiMod.clearViewerContent(); } catch { /* ignore */ }
-}
-
-// ============================================================================
-// 4. BACK-NAVIGATION CHAIN & NATIVE RESULT DISPATCH
-// ============================================================================
-
-/**
- * Fallback chain for the viewer's back button or closing standalone viewer page.
+ * Fallback chain for the viewer's back button or closing the standalone
+ * viewer page.
  * @private
  */
 function _handleBack() {
@@ -590,7 +413,7 @@ function _handleNativeViewerResult(docId, result) {
 }
 
 // ============================================================================
-// 5. NATIVE DOCUMENT OPEN HELPERS (Zero-Copy Disk & URI Paths)
+// 4. NATIVE DOCUMENT OPEN HELPERS (Zero-Copy Disk & URI Paths)
 // ============================================================================
 
 /**
@@ -603,7 +426,7 @@ function _handleNativeViewerResult(docId, result) {
  * @param {string} title
  * @param {string|null} fileType
  * @param {{ previewMode?: boolean, initialPage?: number }|null} opts
- * @returns {Promise<{ handled: boolean, unlockTriggered: boolean }>}
+ * @returns {Promise<{ unlockTriggered: boolean }>}
  */
 async function _openCatalogueDocumentNative(plugin, docId, title, fileType, opts) {
   const mimeHint = _resolveMimeType(fileType);
@@ -647,13 +470,7 @@ async function _openCatalogueDocumentNative(plugin, docId, title, fileType, opts
     }
   }
 
-  // If the file is not on native filesystem storage, check whether a legacy
-  // IndexedDB blob exists so we can seamlessly fall back to the Web viewer.
   if (!info || !info.exists) {
-    const legacyBlob = await content.getLocalFile(docId);
-    if (legacyBlob) {
-      return { handled: false, unlockTriggered: false };
-    }
     throw new Error('File not found after download');
   }
 
@@ -670,7 +487,7 @@ async function _openCatalogueDocumentNative(plugin, docId, title, fileType, opts
   });
 
   const unlockTriggered = _handleNativeViewerResult(docId, result);
-  return { handled: true, unlockTriggered };
+  return { unlockTriggered };
 }
 
 /**
@@ -688,13 +505,7 @@ async function _openExternalPayloadNative(plugin, payload) {
   _currentDocId = null;
   _isLocalFile = true;
 
-  let ext = '';
-  try {
-    if (payload.name && typeof payload.name === 'string') {
-      const parts = payload.name.split('.');
-      if (parts.length > 1) ext = parts.pop();
-    }
-  } catch { /* ignore */ }
+  const ext = _fileExtension(payload.name) || '';
 
   try {
     const result = await plugin.openDocument({
@@ -708,20 +519,19 @@ async function _openExternalPayloadNative(plugin, payload) {
   } catch (err) {
     const message = err && err.message ? err.message : 'Failed to open file';
     try { ui.showToast('Failed to open file: ' + message, 'error'); } catch { /* ignore */ }
+    throw err;
   }
 }
 
 // ============================================================================
-// 6. EXTERNAL FILE - LOCAL FILE OBJECT (file input, drag-drop)
+// 5. LOCAL FILE OBJECT BRIDGE (file input, drag-drop) → NATIVE
 // ============================================================================
 
 /**
  * Open a browser `File` object in the viewer.
  *
- * External files are never subject to the catalogue preview policy.
- * If the Web viewer chrome is already mounted, the file loads in place.
- * Otherwise the File object is stashed in `_pendingLocalFile` and the app
- * routes to `viewer`, whose init() calls `openPendingFile()`.
+ * Writes the file into Capacitor's cache directory and opens it in native
+ * `MedvixPdfActivity` via absolutePath. There is no Web viewer to mount.
  *
  * @private
  * @param {File} file
@@ -730,58 +540,69 @@ async function _openExternalPayloadNative(plugin, payload) {
 async function _handleLocalFileOpen(file) {
   if (!file) return;
 
-  await _waitForDom();
+  const cap = _getCapacitor();
+  const plugin = _getNativeViewerPlugin();
+  const fs = cap && cap.Plugins ? cap.Plugins.Filesystem : null;
 
-  if (!_chromeMounted()) {
-    _pendingLocalFile = file;
-    try { router.navigateTo('viewer'); } catch { /* ignore */ }
+  if (!plugin) {
+    try { ui.showToast('Native viewer is not available on this device', 'error'); } catch { /* ignore */ }
     return;
   }
 
-  await _loadLocalFileIntoViewer(file);
-}
+  if (!fs || typeof fs.writeFile !== 'function') {
+    try {
+      ui.showToast(
+        'Opening local files is not supported on this build. ' +
+        'Please use the app file picker instead.',
+        'error'
+      );
+    } catch { /* ignore */ }
+    return;
+  }
 
-/**
- * Load a user-selected browser `File` into the Web viewer.
- *
- * @private
- * @param {File} file
- * @returns {Promise<void>}
- */
-async function _loadLocalFileIntoViewer(file) {
-  _currentDocId = null;
-  _isLocalFile = true;
+  try { ui.showLoading('Preparing file...'); } catch { /* ignore */ }
 
-  let fileType = '';
   try {
-    if (file.name && typeof file.name === 'string') {
-      const parts = file.name.split('.');
-      if (parts.length > 1) fileType = parts.pop();
+    const name = file.name || 'document';
+    const ext = _fileExtension(name);
+    const cachePath = `pending-opens/${Date.now()}-${_sanitizeFileName(name)}`;
+    const base64 = await _blobToBase64(file);
+
+    const writeResult = await fs.writeFile({
+      path: cachePath,
+      data: base64,
+      directory: 'CACHE',
+      recursive: true,
+    });
+
+    const absolutePath = String(writeResult.uri || '').replace(/^file:\/\//, '');
+    if (!absolutePath) {
+      throw new Error('Could not resolve temporary file path');
     }
-  } catch { /* ignore */ }
 
-  try {
-    const [core, uiMod] = await Promise.all([
-      _ensureCore(),
-      _ensureUiInternal(),
-    ]);
-    _prepareChromeForFileOpen(uiMod, core);
-    await core.loadDocument(file, fileType, file.name || 'Document');
+    const result = await plugin.openDocument({
+      absolutePath,
+      title: name,
+      mimeType: _resolveMimeType(ext, file.type || null),
+      previewMode: false,
+    });
+    _handleNativeViewerResult(null, result);
   } catch (err) {
     const message = err && err.message ? err.message : 'Failed to open file';
     try { ui.showToast('Failed to open file: ' + message, 'error'); } catch { /* ignore */ }
+  } finally {
+    try { ui.hideLoading(); } catch { /* ignore */ }
   }
 }
 
 // ============================================================================
-// 7. PUBLIC API - loadDocumentInPage
+// 6. PUBLIC API - loadDocumentInPage
 // ============================================================================
 
 /**
- * Load a document identified by `docId` into the current page's viewer.
+ * Load a document identified by `docId` into the native viewer.
  *
- * This is the internal-document path: it enforces the active subscription
- * gate. Preview mode is NOT applied here.
+ * Enforces the active subscription gate. Preview mode is not applied here.
  *
  * @param {string} docId
  * @returns {Promise<void>}
@@ -791,43 +612,10 @@ export async function loadDocumentInPage(docId) {
   _isLocalFile = false;
 
   const nativePlugin = _getNativeViewerPlugin();
-  if (nativePlugin) {
-    try {
-      const hasActive = await subscription.hasActiveSubscription();
-      if (!hasActive) {
-        try { ui.showToast('Subscription required', 'warning'); } catch { /* ignore */ }
-        try { router.navigateTo('subscription'); } catch { /* ignore */ }
-        return;
-      }
-
-      const outcome = await _openCatalogueDocumentNative(
-        nativePlugin, docId, 'Document', null, { previewMode: false }
-      );
-      if (outcome.handled) {
-        if (!outcome.unlockTriggered) {
-          _handleBack();
-        }
-        return;
-      }
-    } catch (err) {
-      await _renderErrorContainer(err);
-      return;
-    } finally {
-      _currentDocId = null;
-    }
+  if (!nativePlugin) {
+    try { ui.showToast('Native viewer is not available on this device', 'error'); } catch { /* ignore */ }
+    return;
   }
-
-  // Web / PWA fallback path
-  const uiMod = await _ensureUiInternal();
-  const els = uiMod.refreshElementCache();
-  uiMod.injectViewerStyles();
-
-  if (!els || !els.main) return;
-
-  uiMod.clearViewerContent();
-
-  if (els.loading) els.loading.style.display = 'block';
-  if (els.progress) els.progress.style.display = 'none';
 
   try {
     const hasActive = await subscription.hasActiveSubscription();
@@ -837,35 +625,32 @@ export async function loadDocumentInPage(docId) {
       return;
     }
 
-    let blob = await content.getLocalFile(docId);
-
-    if (!blob) {
-      try { ui.showLoading('Fetching document...'); } catch { /* ignore */ }
-      const success = await content.downloadResource(docId);
-      try { ui.hideLoading(); } catch { /* ignore */ }
-      if (!success) throw new Error('Download failed');
-      blob = await content.getLocalFile(docId);
-      if (!blob) throw new Error('File not found after download');
+    const outcome = await _openCatalogueDocumentNative(
+      nativePlugin, docId, 'Document', null, { previewMode: false }
+    );
+    if (!outcome.unlockTriggered) {
+      _handleBack();
     }
-
-    const core = await _ensureCore();
-    await core.loadDocument(blob, null, 'Document', { previewMode: false });
   } catch (err) {
-    await _renderErrorContainer(err);
+    try {
+      ui.showToast(
+        (err && err.message) ? err.message : 'Failed to open document',
+        'error'
+      );
+    } catch { /* ignore */ }
   } finally {
-    if (els.loading) els.loading.style.display = 'none';
-    if (els.progress) els.progress.style.display = 'none';
+    _currentDocId = null;
   }
 }
 
 // ============================================================================
-// 8. PUBLIC API - openDocument
+// 7. PUBLIC API - openDocument
 // ============================================================================
 
 /**
  * Open a document from another page. Delegates to `window.showViewer` if
- * the host app defines it (e.g. `resource-browser.js`); otherwise opens via
- * native Android viewer if the file is locally cached, or routes to the
+ * the host app defines it (e.g. `resource-browser.js`); otherwise opens
+ * the file in the native viewer if it is locally cached, or routes to the
  * catalogue page.
  *
  * @param {string} docId
@@ -889,17 +674,20 @@ export async function openDocument(docId, title = 'Document', fileType = null, o
         const previewMode = opts && typeof opts.previewMode === 'boolean'
           ? opts.previewMode
           : !hasActive;
-        const outcome = await _openCatalogueDocumentNative(
+        await _openCatalogueDocumentNative(
           nativePlugin, docId, title, fileType, { ...opts, previewMode }
         );
-        if (outcome.handled) return;
+        return;
       }
-    } catch { /* fall back to catalogue route */ }
-  } else {
-    try {
-      const uiMod = await _ensureUiInternal();
-      uiMod.injectViewerStyles();
-    } catch { /* ignore */ }
+    } catch (err) {
+      try {
+        ui.showToast(
+          (err && err.message) ? err.message : 'Failed to open document',
+          'error'
+        );
+      } catch { /* ignore */ }
+      // Fall through to catalogue route.
+    }
   }
 
   try {
@@ -908,20 +696,19 @@ export async function openDocument(docId, title = 'Document', fileType = null, o
 }
 
 // ============================================================================
-// 9. PUBLIC API - showEmbeddedViewer
+// 8. PUBLIC API - showEmbeddedViewer
 // ============================================================================
 
 /**
- * Open a catalogue resource in the viewer.
+ * Open a catalogue resource in the native viewer.
  *
- * On native Android (Capacitor), launches `MedvixPdfActivity` directly over
- * the on-disk file without mounting any DOM overlay or reading blobs into JS.
- * On Web/PWA, mounts the fixed-position `#viewer` overlay and loads via
- * `./viewer/core.js`.
+ * Kept as a Promise-returning function for API stability. On native Android,
+ * launches `MedvixPdfActivity` directly over the on-disk file. There is no
+ * Web/PWA fallback path in this build.
  *
- * Written as a plain (non-async) function returning the load Promise with a
- * silent `.catch(() => {})` attached so fire-and-forget callers never emit
- * unhandled-rejection warnings while awaiting callers still catch failures.
+ * A silent `.catch(() => {})` is attached so fire-and-forget callers never
+ * emit unhandled-rejection warnings, while awaiting callers still receive
+ * the rejection.
  *
  * @param {string} docId
  * @param {string} [title='Document']
@@ -934,136 +721,55 @@ export function showEmbeddedViewer(docId, title = 'Document', fileType = null, o
   _isLocalFile = false;
 
   const nativePlugin = _getNativeViewerPlugin();
-  if (nativePlugin) {
-    const nativePromise = (async () => {
+
+  if (!nativePlugin) {
+    const err = new Error('Native viewer is not available on this device');
+    try { ui.showToast(err.message, 'error'); } catch { /* ignore */ }
+    const rejected = Promise.reject(err);
+    rejected.catch(() => { /* silence for fire-and-forget callers */ });
+    return rejected;
+  }
+
+  const nativePromise = (async () => {
+    try {
+      await _openCatalogueDocumentNative(nativePlugin, docId, title, fileType, opts);
+    } catch (err) {
+      // Surface the failure as a toast (fire-and-forget callers get UI
+      // feedback), then re-throw so awaiting callers still receive the
+      // rejection and can react (e.g. stay on the catalogue page).
       try {
-        const outcome = await _openCatalogueDocumentNative(
-          nativePlugin, docId, title, fileType, opts
+        ui.showToast(
+          (err && err.message) ? err.message : 'Failed to open document',
+          'error'
         );
-        if (outcome.handled) {
-          return;
-        }
-        // Fallback if resource exists only in legacy IndexedDB storage
-        await _mountAndLoadWebEmbeddedViewer(docId, title, fileType, opts);
-      } finally {
-        _currentDocId = null;
-      }
-    })();
-
-    nativePromise.catch(() => { /* silence for fire-and-forget callers */ });
-    return nativePromise;
-  }
-
-  const webPromise = _mountAndLoadWebEmbeddedViewer(docId, title, fileType, opts);
-  webPromise.catch(() => { /* silence for fire-and-forget callers */ });
-  return webPromise;
-}
-
-/**
- * Mount the Web DOM overlay and load a catalogue document into it.
- *
- * @private
- * @param {string} docId
- * @param {string} title
- * @param {string|null} fileType
- * @param {{ previewMode?: boolean }|null} opts
- * @returns {Promise<void>}
- */
-async function _mountAndLoadWebEmbeddedViewer(docId, title, fileType, opts) {
-  const uiMod = await _ensureUiInternal();
-  const els = uiMod.refreshElementCache();
-  uiMod.injectViewerStyles();
-
-  if (!els || !els.main) {
-    return;
-  }
-
-  try { uiMod.mountChrome(_core); } catch { /* ignore */ }
-  uiMod.clearViewerContent();
-
-  if (els.loading) els.loading.style.display = 'block';
-  if (els.progress) els.progress.style.display = 'none';
-  if (els.title) els.title.textContent = title || 'Document';
-
-  await _loadDocumentIntoEmbedded(docId, fileType, title, opts);
-}
-
-/**
- * Load a catalogue document into the mounted Web embedded viewer.
- *
- * @private
- * @param {string} docId
- * @param {string|null} fileType
- * @param {string} [title='Document']
- * @param {{ previewMode?: boolean }|null} [opts=null]
- * @returns {Promise<void>}
- */
-async function _loadDocumentIntoEmbedded(docId, fileType, title = 'Document', opts = null) {
-  const uiMod = await _ensureUiInternal();
-  const els = uiMod.refreshElementCache();
-  const loadSessionId = Symbol();
-  window._activeLoadSession = loadSessionId;
-
-  try {
-    let blob = await content.getLocalFile(docId);
-    if (!blob) {
-      if (typeof navigator !== 'undefined' && navigator.onLine === false) {
-        throw new Error('File missing from device storage. Please delete and re-download when online.');
-      }
-      try { ui.showLoading('Downloading document...'); } catch { /* ignore */ }
-      const success = await content.downloadResource(docId);
-      try { ui.hideLoading(); } catch { /* ignore */ }
-      if (!success) throw new Error('Download failed');
-      blob = await content.getLocalFile(docId);
-      if (!blob) throw new Error('File not found after download');
+      } catch { /* ignore */ }
+      throw err;
+    } finally {
+      _currentDocId = null;
     }
+  })();
 
-    const core = await _ensureCore();
-    await core.loadDocument(blob, fileType, title, opts);
-  } catch (err) {
-    setTimeout(() => {
-      if (window._activeLoadSession === loadSessionId && els && els.main) {
-        const message = err && err.message ? err.message : 'Failed to load document';
-        const safe = _escapeHtml(String(message));
-        els.main.innerHTML =
-          `<div class="error-container" role="alert"><p>${safe}</p></div>`;
-      }
-    }, 2500);
-
-    throw err;
-  } finally {
-    if (window._activeLoadSession === loadSessionId) {
-      if (els && els.loading) els.loading.style.display = 'none';
-      if (els && els.progress) els.progress.style.display = 'none';
-    }
-  }
+  nativePromise.catch(() => { /* silence for fire-and-forget callers */ });
+  return nativePromise;
 }
 
 // ============================================================================
-// 10. PUBLIC API - closeEmbeddedViewer & openDocumentModal
+// 9. PUBLIC API - closeEmbeddedViewer & openDocumentModal
 // ============================================================================
 
 /**
- * Close the Web embedded viewer overlay and release the current document.
- * Safe no-op when running via native Android Activity. Idempotent.
+ * No-op in the native-only build.
+ *
+ * Historically destroyed the Web viewer core and unmounted the DOM chrome.
+ * Now that MedvixPdfActivity owns its own lifecycle, callers that invoke
+ * this can continue to do so safely; the function simply clears local
+ * bookkeeping.
  *
  * @returns {void}
  */
 export function closeEmbeddedViewer() {
-  try {
-    if (_core && typeof _core.destroy === 'function') {
-      _core.destroy();
-    }
-  } catch { /* ignore */ }
-
-  if (_uiInternal) {
-    try { _uiInternal.unmountChrome(_core); } catch { /* ignore */ }
-    try { _uiInternal.clearViewerContent(); } catch { /* ignore */ }
-  }
-
   _currentDocId = null;
   _isLocalFile = false;
-  _pendingLocalFile = null;
 }
 
 /**
@@ -1077,214 +783,66 @@ export async function openDocumentModal(docId) {
 }
 
 // ============================================================================
-// 11. ERROR RENDERING
+// 10. PUBLIC API - openPendingFile
 // ============================================================================
 
 /**
- * @private
- * @param {unknown} err
- * @returns {Promise<void>}
- */
-async function _renderErrorContainer(err) {
-  const uiMod = await _ensureUiInternal();
-  const els = uiMod.refreshElementCache();
-  if (!els || !els.main) return;
-
-  const message = err && typeof err === 'object' && 'message' in err
-    ? String(/** @type {{ message: unknown }} */ (err).message)
-    : 'Unknown error';
-  const safe = _escapeHtml(message);
-
-  els.main.innerHTML = `<div class="error-container" role="alert">
-    <p>Failed to load document: ${safe}</p>
-    <button class="btn-secondary" data-viewer-action="back">Go Back</button>
-  </div>`;
-
-  const backBtn = els.main.querySelector('[data-viewer-action="back"]');
-  if (!backBtn) return;
-
-  backBtn.addEventListener('click', () => {
-    try {
-      if (_core && _coreEvents) {
-        _core.getBus().emit(_coreEvents.NAV_BACK_REQUESTED, {});
-        return;
-      }
-    } catch { /* ignore */ }
-    _handleBack();
-  });
-}
-
-// ============================================================================
-// 12. DEBUG NAMESPACE
-// ============================================================================
-
-/**
- * QA / dev-tools diagnostics.
- */
-export const __debug = {
-  state() {
-    try {
-      if (!_core) return null;
-      const s = _core.getState();
-      return s && typeof s.snapshot === 'function' ? s.snapshot() : null;
-    } catch { return null; }
-  },
-
-  flags() {
-    try {
-      if (!_core) return null;
-      const s = _core.getState();
-      return s ? s.get('flags') || null : null;
-    } catch { return null; }
-  },
-
-  report() {
-    const base = {
-      engineMode: isNativeViewerAvailable() ? 'native-android' : 'web-js',
-      nativePluginAvailable: isNativeViewerAvailable(),
-      docId: _currentDocId,
-      isLocalFile: _isLocalFile,
-      webCoreInited: _core !== null,
-      pendingLocalFile: !!_pendingLocalFile,
-      chromeMounted: _chromeMounted(),
-      state: null,
-      flags: null,
-      scheduler: null,
-      memory: null,
-      workers: null,
-      cache: null,
-    };
-    if (!_core) return base;
-    try {
-      const s = _core.getState();
-      base.state = s && typeof s.snapshot === 'function' ? s.snapshot() : null;
-      base.flags = s ? s.get('flags') || null : null;
-    } catch { /* ignore */ }
-    try {
-      const scheduler = _core.getScheduler();
-      base.scheduler = scheduler && typeof scheduler.getStats === 'function'
-        ? scheduler.getStats() : null;
-    } catch { /* ignore */ }
-    try {
-      const memory = _core.getMemory();
-      base.memory = memory && typeof memory.report === 'function'
-        ? memory.report() : null;
-    } catch { /* ignore */ }
-    try {
-      const workers = _core.getWorkers();
-      base.workers = workers && typeof workers.stats === 'function'
-        ? workers.stats() : null;
-    } catch { /* ignore */ }
-    try {
-      const cache = _core.getCache();
-      base.cache = cache && typeof cache.report === 'function'
-        ? cache.report() : null;
-    } catch { /* ignore */ }
-    return base;
-  },
-};
-
-// ============================================================================
-// 13. NATIVE FILE PAYLOAD LOADER (Web/PWA Fallback) & openPendingFile
-// ============================================================================
-
-/**
- * Web/PWA fallback loader when a path-based payload arrives without the
- * native Android `MedvixPdfViewer` plugin.
+ * Drain a pending external file and open it in the native viewer.
  *
- * @private
- * @param {{ path: string, name?: string, mimeType?: string|null, size?: number }} payload
- * @returns {Promise<void>}
- */
-async function _openNativeFilePayloadWebFallback(payload) {
-  if (!payload || !payload.path) return;
-
-  await _waitForDom();
-
-  if (!_chromeMounted()) {
-    console.warn('[Viewer] File payload arrived but viewer chrome is not mounted.');
-    return;
-  }
-
-  _currentDocId = null;
-  _isLocalFile = true;
-
-  let fileType = '';
-  try {
-    if (payload.name && typeof payload.name === 'string') {
-      const parts = payload.name.split('.');
-      if (parts.length > 1) fileType = parts.pop();
-    }
-  } catch { /* ignore */ }
-
-  try {
-    const bridge = _getCapacitor();
-    const fetchUrl = bridge && typeof bridge.convertFileSrc === 'function'
-      ? bridge.convertFileSrc(payload.path)
-      : payload.path;
-
-    const response = await fetch(fetchUrl);
-    if (!response.ok) throw new Error('HTTP ' + response.status);
-    const blob = await response.blob();
-
-    const typedBlob = payload.mimeType && blob.type !== payload.mimeType
-      ? blob.slice(0, blob.size, payload.mimeType)
-      : blob;
-
-    const [core, uiMod] = await Promise.all([
-      _ensureCore(),
-      _ensureUiInternal(),
-    ]);
-    _prepareChromeForFileOpen(uiMod, core);
-    await core.loadDocument(typedBlob, fileType, payload.name || 'Document');
-  } catch (err) {
-    const message = err && err.message ? err.message : 'Failed to open file';
-    try { ui.showToast('Failed to open file: ' + message, 'error'); } catch { /* ignore */ }
-  }
-}
-
-/**
- * Drain a pending external file and open it in the viewer.
- *
- * Called by `pages/viewer.js` from its `init()`. Reads two sources:
- *   1. `sessionStorage.pendingFileOpen` — Android intent / FileOpen payload
- *      stashed by `app.js`. On native Android, launches `MedvixPdfActivity`
- *      directly via URI/path with zero blob copying, then navigates back
- *      when the user closes the native viewer.
- *   2. `_pendingLocalFile` — a browser `File` object from `<input type="file">`
- *      or drag-drop that arrived while the viewer chrome wasn't mounted.
+ * Called by `pages/viewer.js` from its `init()`. Reads the intent payload
+ * stashed in `sessionStorage.pendingFileOpen` by whichever page received the
+ * ACTION_VIEW / FileOpen event, and routes it through the native viewer.
  *
  * @returns {boolean} True if a pending file was found and initiated
  */
 export function openPendingFile() {
-  // -- Source 1: native Android intent / FileOpen payload ------------------
   try {
     const raw = sessionStorage.getItem(PENDING_FILE_KEY);
-    if (raw) {
-      sessionStorage.removeItem(PENDING_FILE_KEY);
-      const payload = JSON.parse(raw);
-      if (payload && (payload.uri || payload.path)) {
-        const nativePlugin = _getNativeViewerPlugin();
-        if (nativePlugin) {
-          _openExternalPayloadNative(nativePlugin, payload)
-            .finally(() => {
-              _handleBack();
-            });
-          return true;
-        }
-        _openNativeFilePayloadWebFallback(payload).catch(() => { /* handled internally */ });
-        return true;
-      }
-    }
-  } catch { /* ignore parse errors */ }
+    if (!raw) return false;
 
-  // -- Source 2: local browser File object ---------------------------------
-  if (_pendingLocalFile) {
-    const file = _pendingLocalFile;
-    _pendingLocalFile = null;
-    _loadLocalFileIntoViewer(file).catch(() => { /* handled internally */ });
+    sessionStorage.removeItem(PENDING_FILE_KEY);
+    let payload = null;
+    try { payload = JSON.parse(raw); } catch { return false; }
+    if (!payload || (!payload.uri && !payload.path)) return false;
+
+    const nativePlugin = _getNativeViewerPlugin();
+    if (!nativePlugin) {
+      try { ui.showToast('Native viewer is not available on this device', 'error'); } catch { /* ignore */ }
+      return true;
+    }
+
+    _openExternalPayloadNative(nativePlugin, payload)
+      .then(() => {
+        // Only navigate back after the native viewer actually closed
+        // on a successful open. On failure, stay on the current page
+        // so the error toast remains visible.
+        _handleBack();
+      })
+      .catch(() => {
+        // _openExternalPayloadNative already toasted the failure.
+      });
+
     return true;
-  }
+  } catch { /* ignore parse errors */ }
 
   return false;
 }
+
+// ============================================================================
+// 11. DEBUG NAMESPACE
+// ============================================================================
+
+/**
+ * QA / dev-tools diagnostics. Reports only native-path state; the Web core
+ * is gone in this build.
+ */
+export const __debug = {
+  report() {
+    return {
+      engineMode: isNativeViewerAvailable() ? 'native-android' : 'unavailable',
+      nativePluginAvailable: isNativeViewerAvailable(),
+      docId: _currentDocId,
+      isLocalFile: _isLocalFile,
+    };
+  },
+};
