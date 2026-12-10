@@ -87,7 +87,6 @@ public class DocumentCanvasView extends View implements NestedScrollingChild2 {
     private static final float TILE_TRIGGER_ZOOM        = 1.35f;
     private static final float TILE_OVERSCAN_RATIO      = 0.22f;
     private static final long TILE_DEBOUNCE_MS          = 90L;
-    private static final int MAX_BASE_BITMAP_PX         = 2048;
     private static final float HANDLE_HIT_RADIUS_DP     = 22f;
     private static final float ERASER_RADIUS_DP         = 16f;
 
@@ -771,7 +770,10 @@ public class DocumentCanvasView extends View implements NestedScrollingChild2 {
         clampPanOffsets();
         applyPendingNormalizedScrollIfReady();
         if (!previewLocked && (w != oldw || h != oldh)) {
-            if (pdfEngine != null && baseBitmapLease == null) requestPdfBaseRender();
+            // The first bind can happen before this View has its final measured
+            // size. Re-request the PDF base at the now-correct fitScale; the
+            // render cache makes identical-size requests inexpensive.
+            if (pdfEngine != null) requestPdfBaseRender();
             if (imageEngine != null && baseBitmapLease == null) requestImageBaseRender();
             scheduleCrispTileUpdate();
         }
@@ -880,10 +882,13 @@ public class DocumentCanvasView extends View implements NestedScrollingChild2 {
 
         float rotW = Math.max(1f, getRotatedLogicalWidth());
         float rotH = Math.max(1f, getRotatedLogicalHeight());
-        float targetBaseScale = Math.max(fitScale, 1.25f);
+        // fitScale is already expressed in physical view pixels per PDF point:
+        // measured view dimensions include the device's actual display density.
+        // Render at least 1 px/pt, and retain the engine's 3072 px safety ceiling.
+        float targetBaseScale = Math.max(fitScale, 1.0f);
         float maxSide = Math.max(rotW, rotH);
-        if (maxSide * targetBaseScale > MAX_BASE_BITMAP_PX) {
-            targetBaseScale = MAX_BASE_BITMAP_PX / maxSide;
+        if (maxSide * targetBaseScale > PdfDocumentEngine.MAX_FULL_PAGE_BITMAP_PX) {
+            targetBaseScale = PdfDocumentEngine.MAX_FULL_PAGE_BITMAP_PX / maxSide;
         }
 
         PdfDocumentEngine.RenderRequest req = new PdfDocumentEngine.RenderRequest.Builder(pageIndex)
