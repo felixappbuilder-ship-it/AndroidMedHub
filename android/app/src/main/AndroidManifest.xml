@@ -1,5 +1,7 @@
-<?xml version="1.0" encoding="utf-8" ?>
-<manifest xmlns:android="http://schemas.android.com/apk/res/android" xmlns:tools="http://schemas.android.com/tools">
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:tools="http://schemas.android.com/tools">
+
     <!-- ============================================================
          PERMISSIONS
          ============================================================ -->
@@ -9,28 +11,18 @@
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
     <uses-permission android:name="android.permission.ACCESS_WIFI_STATE" />
 
-    <!-- Notifications -->
-    <!-- VIBRATE: legacy haptic on pre-26 channels; still required on <26. -->
+    <!-- Notifications & Background Reminders -->
     <uses-permission android:name="android.permission.VIBRATE" />
-    <!-- POST_NOTIFICATIONS: runtime permission, Android 13+ (API 33). -->
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
-    <!-- WAKE_LOCK: used by FCM's onMessageReceived when the device is dozing. -->
     <uses-permission android:name="android.permission.WAKE_LOCK" />
-    <!-- RECEIVE_BOOT_COMPLETED: required for MedVixBootReceiver to restore
-         scheduled reminders after reboot and after Play Store updates
-         (MY_PACKAGE_REPLACED). Was previously stripped with tools:node="remove";
-         removed that directive here because the boot receiver needs it. -->
     <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
     <uses-permission android:name="android.permission.SCHEDULE_EXACT_ALARM" />
 
-    <!-- 🚫 Unused system permissions — removed from merged manifest.
-         These are auto-injected by plugins but MedVix does not use them.
-         NOTE: RECEIVE_BOOT_COMPLETED deliberately excluded from this list
-         now that MedVixBootReceiver depends on it. -->
+    <!-- Strip unused foreground-service permissions auto-merged by transitive AARs -->
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" tools:node="remove" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_DATA_SYNC" tools:node="remove" />
 
-    <!-- Runtime (Dangerous) permissions – requested at runtime -->
+    <!-- Runtime (Dangerous) permissions — requested on demand -->
     <uses-permission android:name="android.permission.CAMERA" />
     <uses-permission android:name="android.permission.RECORD_AUDIO" />
 
@@ -42,13 +34,8 @@
     <uses-permission android:name="android.permission.DOWNLOAD_WITHOUT_NOTIFICATION" />
 
     <!-- ============================================================
-         HARDWARE FEATURES (all optional)
-         ============================================================
-         All features below are declared required="false" so the Play
-         Store does not filter MedVix out of devices that lack them.
-         The runtime permissions for camera/mic still gate actual use;
-         these <uses-feature> entries only affect Play Store filtering
-         and  Google Play Console  "supported devices" reporting. -->
+         HARDWARE FEATURES (all optional — zero Play Store device filtering)
+         ============================================================ -->
     <uses-feature android:name="android.hardware.camera"                          android:required="false" />
     <uses-feature android:name="android.hardware.camera.autofocus"                android:required="false" />
     <uses-feature android:name="android.hardware.camera.flash"                    android:required="false" />
@@ -59,10 +46,10 @@
     <uses-feature android:name="android.hardware.touchscreen.multitouch.jazzhand" android:required="false" />
 
     <!-- ============================================================
-         APPLICATION
+         APPLICATION (100% Native Kotlin / Jetpack Compose)
          ============================================================ -->
-
     <application
+        android:name=".MedvixApplication"
         android:allowBackup="true"
         android:icon="@mipmap/ic_launcher"
         android:label="@string/app_name"
@@ -70,25 +57,24 @@
         android:supportsRtl="true"
         android:usesCleartextTraffic="false"
         android:theme="@style/AppTheme">
-        <!-- ===== Main Activity ===== -->
+
+        <!-- ===== Main Native Activity (Jetpack Compose Entry Point) ===== -->
         <activity
             android:name=".MainActivity"
             android:configChanges="orientation|keyboardHidden|keyboard|screenSize|locale|smallestScreenSize|screenLayout|uiMode|navigation|density"
             android:exported="true"
             android:label="@string/title_activity_main"
             android:launchMode="singleTask"
+            android:windowSoftInputMode="adjustResize"
             android:theme="@style/AppTheme.NoActionBarLaunch">
-            <!-- Launcher (app icon) -->
+
+            <!-- Launcher icon -->
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
 
-            <!-- ===== App Links for medvix.co.ke (both hosts, one filter) =====
-                 A single autoVerify intent-filter covering both hosts is the
-                 canonical pattern. Android verifies each host independently
-                 against assetlinks.json; adding extra filters for the same
-                 hosts is redundant and only widens the verification surface. -->
+            <!-- Verified HTTPS App Links for app.medvix.co.ke -->
             <intent-filter android:autoVerify="true">
                 <action android:name="android.intent.action.VIEW" />
                 <category android:name="android.intent.category.DEFAULT" />
@@ -97,9 +83,16 @@
                 <data android:scheme="https" android:host="www.app.medvix.co.ke" />
             </intent-filter>
 
-            </activity>
+            <!-- Custom scheme deep links (medvix://...) -->
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="medvix" />
+            </intent-filter>
+        </activity>
 
-<!-- ===== Native PDF & Image Viewer Activity ===== -->
+        <!-- ===== Native PDF & Image Viewer Activity ===== -->
         <activity
             android:name="com.medhurb.app.viewer.ui.MedvixPdfActivity"
             android:configChanges="orientation|keyboardHidden|keyboard|screenSize|locale|smallestScreenSize|screenLayout|uiMode|navigation|density"
@@ -129,37 +122,27 @@
             </intent-filter>
         </activity>
 
-        <!-- ===== File provider for sharing/printing PDFs ===== -->
+        <!-- ===== FileProvider for sharing/printing PDFs ===== -->
         <provider
             android:name="androidx.core.content.FileProvider"
             android:authorities="${applicationId}.fileprovider"
             android:exported="false"
             android:grantUriPermissions="true">
-            <meta-data android:name="android.support.FILE_PROVIDER_PATHS" android:resource="@xml/file_paths" />
+            <meta-data
+                android:name="android.support.FILE_PROVIDER_PATHS"
+                android:resource="@xml/file_paths" />
         </provider>
 
         <!-- ============================================================
-             MedVix Notification Subsystem
+             Native MedVix Notification & Reminder Subsystem (Batch 8)
              ============================================================ -->
-        <!-- Fires when a reminder alarm scheduled by MedVixNotifications
-             elapses. Sends the notification using the medvix_general
-             channel. Not exported: alarms are delivered by AlarmManager
-             from our own UID, no other app needs to trigger this.
-             Class body lands in Checkpoint 3. -->
         <receiver
-            android:name=".MedVixNotificationReceiver"
+            android:name="com.medhurb.app.system.notifications.MedVixNotificationReceiver"
             android:enabled="true"
             android:exported="false" />
 
-        <!-- Fires on device boot and on Play Store in-place update.
-             Both events clear AlarmManager, so the receiver re-reads
-             persisted reminders from SharedPreferences and re-schedules
-             anything whose fire time is still in the future.
-             BOOT_COMPLETED and MY_PACKAGE_REPLACED are protected system
-             broadcasts — delivered even though exported="false".
-             Class body lands in Checkpoint 3. -->
         <receiver
-            android:name=".MedVixBootReceiver"
+            android:name="com.medhurb.app.system.notifications.MedVixBootReceiver"
             android:enabled="true"
             android:exported="false">
             <intent-filter>
@@ -168,12 +151,8 @@
             </intent-filter>
         </receiver>
 
-        <!-- Firebase Cloud Messaging entry point. Invoked by the Firebase
-             SDK (via its own internal process registration) when a push
-             arrives for this app. Not exported: only Firebase/system
-             delivers MESSAGING_EVENT. Class body lands in Checkpoint 3. -->
         <service
-            android:name=".MedVixFirebaseMessagingService"
+            android:name="com.medhurb.app.system.notifications.MedVixFirebaseMessagingService"
             android:exported="false">
             <intent-filter>
                 <action android:name="com.google.firebase.MESSAGING_EVENT" />
@@ -182,30 +161,25 @@
     </application>
 
     <!-- ============================================================
-         QUERIES (required on Android 11+ for package visibility)
+         QUERIES (Android 11+ package visibility)
          ============================================================ -->
-
     <queries>
         <intent>
             <action android:name="com.google.android.gms.auth.api.signin.ACTION_GOOGLE_SIGN_IN" />
         </intent>
-
         <package android:name="com.google.android.gms" />
-
+        <package android:name="com.android.vending" />
         <intent>
             <action android:name="android.intent.action.VIEW" />
             <data android:scheme="https" />
         </intent>
-
         <intent>
             <action android:name="android.intent.action.SEND" />
             <data android:mimeType="*/*" />
         </intent>
-
         <intent>
             <action android:name="android.media.action.IMAGE_CAPTURE" />
         </intent>
-
         <intent>
             <action android:name="android.intent.action.GET_CONTENT" />
             <data android:mimeType="*/*" />
@@ -214,12 +188,10 @@
             <action android:name="android.intent.action.OPEN_DOCUMENT" />
             <data android:mimeType="*/*" />
         </intent>
-
         <intent>
             <action android:name="android.intent.action.DIAL" />
             <data android:scheme="tel" />
         </intent>
-
         <intent>
             <action android:name="android.intent.action.SENDTO" />
             <data android:scheme="mailto" />
