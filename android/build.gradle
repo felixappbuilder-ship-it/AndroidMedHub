@@ -32,7 +32,7 @@ plugins {
     // The KSP version suffix must be one that actually exists for Kotlin 2.3.0.
     // Check https://github.com/google/ksp/releases and pin the matching release.
     // The value below is a placeholder — replace "<ksp-build>" with a real one.
-    id 'com.google.devtools.ksp' version '2.3.0-<ksp-build>' apply false
+    id 'com.google.devtools.ksp' version '2.3.0' apply false
 }
 
 apply from: "variables.gradle"
