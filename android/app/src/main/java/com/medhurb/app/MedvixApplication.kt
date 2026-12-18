@@ -16,7 +16,6 @@ import com.medhurb.app.data.repository.AnalyticsRepository
 import com.medhurb.app.data.repository.BillingRepository
 import com.medhurb.app.data.repository.NotificationRepository
 import com.medhurb.app.data.repository.QuestionRepository
-import com.medhurb.app.data.repository.ReferralRepository
 import com.medhurb.app.data.repository.ResourceRepository
 import com.medhurb.app.data.sync.SyncManager
 import com.medhurb.app.domain.intelligence.MedVixEngine
@@ -133,13 +132,6 @@ class MedvixAppContainer(
         ratingEngine = performanceRatingEngine
     )
 
-    val referralRepository = ReferralRepository(
-        convexClient = convexClient,
-        appPreferences = appPreferences,
-        accountRepository = accountRepository,
-        networkMonitor = networkMonitor
-    )
-
     // ── Batch 5: Question Bank & Offline Sync ───────────────────────────────
     val questionRepository = QuestionRepository(
         convexClient = convexClient,
@@ -210,7 +202,6 @@ class MedvixAppContainer(
         appEventBus = appEventBus,
         accountRepository = accountRepository,
         billingRepository = billingRepository,
-        referralRepository = referralRepository,
         syncManager = syncManager,
         notificationRepository = notificationRepository,
         playUpdateManager = playUpdateManager,
