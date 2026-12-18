@@ -1,15 +1,15 @@
 package com.medhurb.app.data.repository
 
 import android.util.Log
-import com.medhurb.app.core.event.AppEvent
-import com.medhurb.app.core.event.AppEventBus
+import com.medhurb.app.core.events.AppEvent
+import com.medhurb.app.core.events.AppEventBus
 import com.medhurb.app.core.navigation.AppRoute
 import com.medhurb.app.core.navigation.AppRoutes
 import com.medhurb.app.core.network.ConvexClient
 import com.medhurb.app.core.network.NetworkMonitor
 import com.medhurb.app.core.security.DeviceIntegrity
-import com.medhurb.app.data.local.db.NotificationDao
-import com.medhurb.app.data.local.db.NotificationEntity
+import com.medhurb.app.data.local.dao.NotificationDao
+import com.medhurb.app.data.local.entity.NotificationEntity
 import com.medhurb.app.data.local.prefs.AppPreferences
 import com.medhurb.app.data.repository.AccountRepository
 import kotlinx.coroutines.CoroutineScope
