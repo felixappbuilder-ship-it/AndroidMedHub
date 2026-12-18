@@ -4,6 +4,7 @@ import android.annotation.SuppressLint
 import android.content.Context
 import android.os.Build
 import android.provider.Settings
+import com.medhurb.app.data.local.prefs.AppPreferences
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.buildJsonObject
@@ -17,11 +18,22 @@ import java.util.UUID
  * Reads Settings.Secure.ANDROID_ID and android.os.Build metadata directly from the OS,
  * deriving the exact `dv_<32-hex>` identifier and 6-field `deviceInfo` object expected
  * by the Convex backend without Capacitor plugins or WebView fallbacks.
+ *
+ * Converted from `object` to `class` so [com.medhurb.app.MedvixAppContainer] can
+ * construct it with `appContext` + `appPreferences` and inject it into repositories.
+ * All method signatures are preserved (they still take `context: Context`) so that
+ * existing callers do not need to change.
  */
-object DeviceIntegrity {
+class DeviceIntegrity(
+    val appContext: Context,
+    @Suppress("unused")
+    val appPreferences: AppPreferences  // reserved for future time/device-based gating
+) {
 
-    private const val ID_NAMESPACE = "medvix.device.v1"
-    private val MEDVIX_ID_REGEX = Regex("^dv_[0-9a-f]{32}$")
+    companion object {
+        private const val ID_NAMESPACE = "medvix.device.v1"
+        private val MEDVIX_ID_REGEX = Regex("^dv_[0-9a-f]{32}$")
+    }
 
     @Volatile
     private var cachedDeviceId: String? = null

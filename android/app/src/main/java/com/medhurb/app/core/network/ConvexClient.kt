@@ -19,34 +19,49 @@ import java.time.format.DateTimeFormatter
 import java.util.concurrent.TimeUnit
 
 /**
- * Native Kotlin replacement for scripts/convex-client.js.
+ * Native Kotlin client for the Convex HTTP backend.
  *
- * Preserves exact Convex HTTP wire contracts without calling setAuth:
- * authentication tokens are passed explicitly inside each action/query's `args`.
+ * Constructed once in [com.medhurb.app.MedvixAppContainer] and injected into
+ * every repository that needs it. [baseUrl] comes from `BuildConfig.CONVEX_URL`;
+ * [networkMonitor] is retained for future offline-aware retry logic.
+ *
+ * (Converted from `object` to `class` — the container now owns the single
+ * instance instead of relying on a global singleton.)
  */
-object ConvexClient {
+class ConvexClient(
+    val baseUrl: String,
+    val networkMonitor: NetworkMonitor
+) {
 
-    const val CONVEX_URL = "https://grateful-quail-110.convex.cloud"
-    const val CONVEX_SITE_URL = "https://grateful-quail-110.convex.site"
+    companion object {
+        /**
+         * Legacy constant. Kept for any code that still references
+         * `ConvexClient.CONVEX_URL` directly. New code should use the injected
+         * [baseUrl] property instead.
+         */
+        const val CONVEX_URL = "https://grateful-quail-110.convex.cloud"
 
-    private val JSON_MEDIA_TYPE = "application/json; charset=utf-8".toMediaType()
+        const val CONVEX_SITE_URL = "https://grateful-quail-110.convex.site"
 
-    val json = Json {
-        ignoreUnknownKeys = true
-        encodeDefaults = true
-        isLenient = true
+        private val JSON_MEDIA_TYPE = "application/json; charset=utf-8".toMediaType()
+
+        val json = Json {
+            ignoreUnknownKeys = true
+            encodeDefaults = true
+            isLenient = true
+        }
+
+        private val httpClient: OkHttpClient = OkHttpClient.Builder()
+            .connectTimeout(10, TimeUnit.SECONDS)
+            .readTimeout(20, TimeUnit.SECONDS)
+            .writeTimeout(20, TimeUnit.SECONDS)
+            .build()
+
+        // Short-timeout client matching AbortSignal.timeout(3000) in security.js
+        private val headClient: OkHttpClient = httpClient.newBuilder()
+            .callTimeout(3, TimeUnit.SECONDS)
+            .build()
     }
-
-    private val httpClient: OkHttpClient = OkHttpClient.Builder()
-        .connectTimeout(10, TimeUnit.SECONDS)
-        .readTimeout(20, TimeUnit.SECONDS)
-        .writeTimeout(20, TimeUnit.SECONDS)
-        .build()
-
-    // Short-timeout client matching AbortSignal.timeout(3000) in security.js
-    private val headClient: OkHttpClient = httpClient.newBuilder()
-        .callTimeout(3, TimeUnit.SECONDS)
-        .build()
 
     suspend fun query(path: String, args: JsonObject = buildJsonObject {}): Result<JsonElement> =
         execute("query", path, args)
@@ -70,7 +85,7 @@ object ConvexClient {
             }.toString()
 
             val request = Request.Builder()
-                .url("$CONVEX_URL/api/$endpointType")
+                .url("$baseUrl/api/$endpointType")
                 .post(payload.toRequestBody(JSON_MEDIA_TYPE))
                 .header("Content-Type", "application/json")
                 .build()

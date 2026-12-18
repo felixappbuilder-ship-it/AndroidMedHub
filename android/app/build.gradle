@@ -1,4 +1,6 @@
 apply plugin: 'com.android.application'
+apply plugin: 'org.jetbrains.kotlin.android'
+apply plugin: 'org.jetbrains.kotlin.plugin.compose'
 
 def keystorePropertiesFile = rootProject.file("keystore.properties")
 def keystoreProperties = new Properties()
@@ -19,6 +21,10 @@ android {
         aaptOptions {
             ignoreAssetsPattern = '!.svn:!.git:!.ds_store:!*.scc:.*:!CVS:!thumbs.db:!picasa.ini:!*~'
         }
+
+        // Convex backend base URL — referenced by BuildConfig.CONVEX_URL in MedvixApplication.kt.
+        // MUST be set to the actual deployment URL before a release build.
+        buildConfigField "String", "CONVEX_URL", '"https://grateful-quail-110.convex.cloud"'
     }
 
     signingConfigs {
@@ -44,6 +50,20 @@ android {
             signingConfig signingConfigs.release
         }
     }
+
+    buildFeatures {
+        compose = true
+        buildConfig = true
+    }
+
+    compileOptions {
+        sourceCompatibility = JavaVersion.VERSION_17
+        targetCompatibility = JavaVersion.VERSION_17
+    }
+
+    kotlinOptions {
+        jvmTarget = '17'
+    }
 }
 
 // CHANGED: removed `repositories { flatDir { dirs '../capacitor-cordova-android-plugins/src/main/libs', 'libs' } }`
@@ -62,12 +82,29 @@ dependencies {
     // androidx.core — REQUIRED EXPLICITLY
     implementation "androidx.core:core:1.13.0"
 
-    // CHANGED: removed `implementation project(':capacitor-android')`
-    // CHANGED: removed `implementation project(':capacitor-cordova-android-plugins')`
+    // --- Jetpack Compose (Kotlin 2.x: compiler comes from the Kotlin Compose plugin) ---
+    def composeBom = platform('androidx.compose:compose-bom:2024.12.01')
+    implementation composeBom
+    implementation 'androidx.compose.ui:ui'
+    implementation 'androidx.compose.ui:ui-graphics'
+    implementation 'androidx.compose.ui:ui-tooling-preview'
+    implementation 'androidx.compose.foundation:foundation'
+    implementation 'androidx.compose.material3:material3'
+    implementation 'androidx.compose.material:material-icons-extended'
+    debugImplementation 'androidx.compose.ui:ui-tooling'
+
+    // Compose integrations
+    implementation 'androidx.activity:activity-compose:1.9.3'
+    implementation 'androidx.lifecycle:lifecycle-runtime-compose:2.8.7'
+    implementation 'androidx.lifecycle:lifecycle-viewmodel-compose:2.8.7'
+    implementation 'androidx.navigation:navigation-compose:2.8.5'
 
     testImplementation "junit:junit:$junitVersion"
     androidTestImplementation "androidx.test.ext:junit:$androidxJunitVersion"
     androidTestImplementation "androidx.test.espresso:espresso-core:$androidxEspressoCoreVersion"
+    androidTestImplementation composeBom
+    androidTestImplementation 'androidx.compose.ui:ui-test-junit4'
+    debugImplementation 'androidx.compose.ui:ui-test-manifest'
 
     // Google Play In-App Updates (Flexible + Immediate)
     implementation 'com.google.android.play:app-update:2.1.0'
