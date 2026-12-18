@@ -100,56 +100,35 @@ class MedvixAppContainer(
     val database: MedVixDatabase = MedVixDatabase.getInstance(appContext)
     val storageLayout = StorageLayout
 
-    // ── Batch 3: Auth, User Profile & Billing (M-Pesa + Play Billing) ───────
-    val accountRepository = AccountRepository(
-        convexClient = convexClient,
-        userDao = database.userDao(),
-        appPreferences = appPreferences,
-        deviceIntegrity = deviceIntegrity,
-        appEventBus = appEventBus
+    // ── Batch 3: Account, Billing & Sync ────────────────────────────────────
+    // These repositories own their lifecycle and expose process-wide factories.
+    val accountRepository = AccountRepository.getInstance(appContext)
+    val billingRepository = BillingRepository.getInstance(appContext)
+    val syncManager = SyncManager.initialize(
+        context = appContext,
+        convexUrl = BuildConfig.CONVEX_URL,
+        tokenProvider = accountRepository
     )
 
-    val billingRepository = BillingRepository(
-        appContext = appContext,
-        convexClient = convexClient,
-        subscriptionDao = database.subscriptionDao(),
-        appPreferences = appPreferences,
-        accountRepository = accountRepository,
-        deviceIntegrity = deviceIntegrity,
-        networkMonitor = networkMonitor
-    )
-
-    // ── Batch 4: Analytics, Performance Rating & Referrals ──────────────────
-    val medVixEngine = MedVixEngine()
+    // ── Batch 4: Analytics & Performance ─────────────────────────────────────
     val performanceRatingEngine = PerformanceRatingEngine()
-
     val analyticsRepository = AnalyticsRepository(
-        convexClient = convexClient,
+        examDao = database.examDao(),
+        userDao = database.userDao(),
         analyticsDao = database.analyticsDao(),
-        accountRepository = accountRepository,
+        appPreferences = appPreferences,
+        syncManager = syncManager,
         networkMonitor = networkMonitor,
-        medVixEngine = medVixEngine,
         ratingEngine = performanceRatingEngine
     )
 
-    // ── Batch 5: Question Bank & Offline Sync ───────────────────────────────
+    // ── Batch 5: Question Bank ───────────────────────────────────────────────
     val questionRepository = QuestionRepository(
-        convexClient = convexClient,
+        context = appContext,
         questionDao = database.questionDao(),
-        appPreferences = appPreferences,
-        accountRepository = accountRepository,
-        networkMonitor = networkMonitor
-    )
-
-    val syncManager = SyncManager(
-        convexClient = convexClient,
-        database = database,
-        appPreferences = appPreferences,
-        accountRepository = accountRepository,
-        billingRepository = billingRepository,
-        questionRepository = questionRepository,
-        analyticsRepository = analyticsRepository,
-        networkMonitor = networkMonitor
+        fileMetaDao = database.fileMetaDao(),
+        analyticsDao = database.analyticsDao(),
+        analyticsRepository = analyticsRepository
     )
 
     // ── Batch 6: Resource Library & Native Document Vault ───────────────────
