@@ -522,7 +522,7 @@ class MedvixAppCoordinator(
                 } ?: false
 
                 val hasToken = !accountRepository.getAccessToken().isNullOrBlank()
-                appAuthenticated = accountRepository.isAuthenticated() || hasToken
+                appAuthenticated = accountRepository.checkAuth() || hasToken
                 appInitialized = true
 
                 // Detect any referral code from inbound deep link or stored pending code
