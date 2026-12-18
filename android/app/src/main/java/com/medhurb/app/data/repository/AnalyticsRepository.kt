@@ -1160,7 +1160,7 @@ class AnalyticsRepository(
         val totalExams = exams.size
         val totalQuestions = exams.sumOf { it.totalQuestions }
         val totalCorrect = exams.sumOf { it.score }
-        val percentages = exams.map { (it.score\n        val percentages = exams.map { exam ->
+        val percentages = exams.map { exam ->
             when {
                 exam.scorePercentage > 0.0 -> exam.scorePercentage
                 exam.totalQuestions > 0 -> (exam.score / exam.totalQuestions.toDouble()) * 100.0
