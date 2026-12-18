@@ -59,6 +59,20 @@ class NetworkMonitor(
             get() = isOnline && !isMetered
     }
 
+    /**
+     * Wrapper for [isOnline] that is both a [StateFlow] (for `.value`, `.collect`,
+     * `.distinctUntilChanged`, etc.) and callable as a function (for `isOnline()`).
+     *
+     * Lets call sites use either the StateFlow API or the direct Boolean accessor
+     * without maintaining two separate properties.
+     */
+    class OnlineStatusFlow(
+        private val delegate: StateFlow<Boolean>
+    ) : StateFlow<Boolean> by delegate {
+        /** Returns the current connectivity snapshot as a plain Boolean. */
+        operator fun invoke(): Boolean = value
+    }
+
     companion object {
         private const val RECONNECT_STABILIZATION_DELAY_MS = 2_000L
         private const val NETWORK_FLAP_COOLDOWN_MS = 10_000L
@@ -148,7 +162,19 @@ class NetworkMonitor(
     val networkState: StateFlow<NetworkSnapshot> = _networkState.asStateFlow()
 
     private val _isOnline = MutableStateFlow(initialSnapshot.isOnline)
-    val isOnline: StateFlow<Boolean> = _isOnline.asStateFlow()
+
+    /**
+     * Online connectivity, callable both as a StateFlow (`isOnline.value`,
+     * `isOnline.collect { }`) and as a function (`isOnline()` returns Boolean).
+     */
+    val isOnline: OnlineStatusFlow = OnlineStatusFlow(_isOnline.asStateFlow())
+
+    /**
+     * Plain StateFlow alias for callers that only need flow semantics
+     * (e.g. `ResourceBrowserViewModel`). Points at the same underlying flow
+     * as [isOnline], so values are always in sync.
+     */
+    val isOnlineFlow: StateFlow<Boolean> get() = isOnline
 
     private val _isWifi = MutableStateFlow(initialSnapshot.isWifi)
     val isWifi: StateFlow<Boolean> = _isWifi.asStateFlow()

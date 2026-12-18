@@ -7,6 +7,7 @@ import android.util.Base64
 import androidx.datastore.core.DataStore
 import androidx.datastore.core.handlers.ReplaceFileCorruptionHandler
 import androidx.datastore.preferences.core.Preferences
+import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.emptyPreferences
 import androidx.datastore.preferences.core.intPreferencesKey
@@ -457,6 +458,77 @@ class AppPreferences private constructor(context: Context) {
             } else {
                 prefs.remove(KEY_LAST_EXAM_JSON)
             }
+        }
+    }
+
+    // ==================== GENERIC KEY/VALUE ESCAPE HATCH (UI screens) ====================
+    //
+    // Adds the SharedPreferences-shaped getString/setString/getBoolean/setBoolean family
+    // that LoginScreen, BootstrapScreen, MedvixNavHost, and WelcomeScreen call directly.
+    // Backed by the same DataStore as the typed methods above.
+    //
+    // Values written through this API are stored PLAINTEXT (no AES-GCM envelope), so
+    // do NOT use it to persist tokens or secrets — use the typed setAccessToken() /
+    // setSessionId() / setDeviceFingerprint() methods for anything sensitive.
+
+    suspend fun getString(key: String, defaultValue: String? = null): String? =
+        withContext(Dispatchers.IO) {
+            safePrefsFlow.first()[stringPreferencesKey(key)] ?: defaultValue
+        }
+
+    suspend fun setString(key: String, value: String?) = withContext(Dispatchers.IO) {
+        dataStore.edit { prefs ->
+            if (value == null) {
+                prefs.remove(stringPreferencesKey(key))
+            } else {
+                prefs[stringPreferencesKey(key)] = value
+            }
+        }
+    }
+
+    suspend fun getBoolean(key: String, defaultValue: Boolean = false): Boolean =
+        withContext(Dispatchers.IO) {
+            safePrefsFlow.first()[booleanPreferencesKey(key)] ?: defaultValue
+        }
+
+    suspend fun setBoolean(key: String, value: Boolean) = withContext(Dispatchers.IO) {
+        dataStore.edit { prefs ->
+            prefs[booleanPreferencesKey(key)] = value
+        }
+    }
+
+    suspend fun getLong(key: String, defaultValue: Long = 0L): Long =
+        withContext(Dispatchers.IO) {
+            safePrefsFlow.first()[longPreferencesKey(key)] ?: defaultValue
+        }
+
+    suspend fun setLong(key: String, value: Long) = withContext(Dispatchers.IO) {
+        dataStore.edit { prefs ->
+            prefs[longPreferencesKey(key)] = value
+        }
+    }
+
+    suspend fun getInt(key: String, defaultValue: Int = 0): Int =
+        withContext(Dispatchers.IO) {
+            safePrefsFlow.first()[intPreferencesKey(key)] ?: defaultValue
+        }
+
+    suspend fun setInt(key: String, value: Int) = withContext(Dispatchers.IO) {
+        dataStore.edit { prefs ->
+            prefs[intPreferencesKey(key)] = value
+        }
+    }
+
+    /**
+     * Removes a generic key across every preference type (String/Boolean/Long/Int).
+     * Safe to call even if the key was never written.
+     */
+    suspend fun remove(key: String) = withContext(Dispatchers.IO) {
+        dataStore.edit { prefs ->
+            prefs.remove(stringPreferencesKey(key))
+            prefs.remove(booleanPreferencesKey(key))
+            prefs.remove(longPreferencesKey(key))
+            prefs.remove(intPreferencesKey(key))
         }
     }
 

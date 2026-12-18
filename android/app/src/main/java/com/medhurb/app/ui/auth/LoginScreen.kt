@@ -109,6 +109,8 @@ import com.google.android.libraries.identity.googleid.GetGoogleIdOption
 import com.google.android.libraries.identity.googleid.GoogleIdTokenCredential
 import com.medhurb.app.MedvixApplication
 import com.medhurb.app.R
+import com.medhurb.app.data.repository.AccountRepository.GoogleLoginOutcome
+import com.medhurb.app.data.repository.AccountRepository.LoginOutcome
 import com.medhurb.app.system.notifications.NotificationHelper
 import com.medhurb.app.system.notifications.StudyReminderWorker
 import com.medhurb.app.ui.theme.MedvixAlertBanner
@@ -117,6 +119,13 @@ import com.medhurb.app.ui.theme.MedvixTheme
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.booleanOrNull
+import kotlinx.serialization.json.contentOrNull
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
 
 // ============================================================================
 // 1. LIGHT & DARK COLOR PALETTE (MATCHING REFERENCE SCREENSHOT)
@@ -321,6 +330,9 @@ fun LoginScreen(
     var maxAllowedDevices by remember { mutableStateOf(2) }
     var pendingAuthSource by remember { mutableStateOf(PendingAuthSource.CREDENTIALS) }
     var cachedGoogleIdToken by remember { mutableStateOf<String?>(null) }
+    // ADDED: server-issued switchToken from LoginOutcome.DeviceLimitReached / GoogleLoginOutcome.DeviceLimitReached.
+    // Required as the first argument to AccountRepository.removeDeviceAndContinue().
+    var pendingSwitchToken by remember { mutableStateOf<String?>(null) }
     var removingDeviceId by remember { mutableStateOf<String?>(null) }
     var deviceModalError by remember { mutableStateOf<String?>(null) }
     val registeredDevices = remember { mutableStateListOf<RegisteredDeviceUi>() }
@@ -399,10 +411,6 @@ fun LoginScreen(
                     return@launch
                 }
 
-                val deviceId = withContext(Dispatchers.IO) {
-                    runCatching { securityManager?.getDeviceId() }.getOrNull()
-                        ?: "${Build.MANUFACTURER}-${Build.MODEL}"
-                }
                 val deviceName = withContext(Dispatchers.IO) {
                     runCatching { securityManager?.getDeviceName() }.getOrNull()
                         ?: "${Build.MANUFACTURER.replaceFirstChar { it.uppercase() }} ${Build.MODEL}"
@@ -415,17 +423,17 @@ fun LoginScreen(
                     return@launch
                 }
 
+                // AccountRepository builds its own device identity (buildDeviceIdentity())
+                // — the login() signature takes identifier + password only.
                 val result = withContext(Dispatchers.IO) {
                     accountRepository.login(
                         identifier = cleanIdentifier,
-                        password = password,
-                        deviceId = deviceId,
-                        deviceName = deviceName
+                        password = password
                     )
                 }
 
-                when {
-                    result.isSuccess -> {
+                when (result) {
+                    is LoginOutcome.Success -> {
                         runCatching {
                             securityManager?.logSecurityEvent(
                                 event = "LOGIN_SUCCESS",
@@ -435,7 +443,7 @@ fun LoginScreen(
                         finalizeAuthenticatedSession(cleanIdentifier)
                     }
 
-                    result.isDeviceLimitExceeded -> {
+                    is LoginOutcome.DeviceLimitReached -> {
                         runCatching {
                             securityManager?.logSecurityEvent(
                                 event = "LOGIN_DEVICE_LIMIT_REACHED",
@@ -443,22 +451,12 @@ fun LoginScreen(
                             )
                         }
                         pendingAuthSource = PendingAuthSource.CREDENTIALS
+                        pendingSwitchToken = result.switchToken
                         maxAllowedDevices = result.maxDevices
                         registeredDevices.clear()
-                        registeredDevices.addAll(result.activeDevices)
+                        registeredDevices.addAll(result.devices.toRegisteredDeviceUiList())
                         deviceModalError = null
                         showDeviceLimitModal = true
-                    }
-
-                    else -> {
-                        runCatching {
-                            securityManager?.logSecurityEvent(
-                                event = "LOGIN_FAILED",
-                                details = result.errorMessage ?: "Invalid credentials"
-                            )
-                        }
-                        errorMessage = result.errorMessage
-                            ?: "Invalid Email/Student ID or password. Please try again."
                     }
                 }
             } catch (e: Exception) {
@@ -512,10 +510,6 @@ fun LoginScreen(
                     val idToken = googleCred.idToken
                     val googleEmail = googleCred.id
 
-                    val deviceId = withContext(Dispatchers.IO) {
-                        runCatching { securityManager?.getDeviceId() }.getOrNull()
-                            ?: "${Build.MANUFACTURER}-${Build.MODEL}"
-                    }
                     val deviceName = withContext(Dispatchers.IO) {
                         runCatching { securityManager?.getDeviceName() }.getOrNull()
                             ?: "${Build.MANUFACTURER.replaceFirstChar { it.uppercase() }} ${Build.MODEL}"
@@ -527,16 +521,14 @@ fun LoginScreen(
                         return@launch
                     }
 
+                    // AccountRepository builds its own device identity (buildDeviceIdentity())
+                    // — the loginWithGoogle() signature takes idToken only.
                     val authResult = withContext(Dispatchers.IO) {
-                        accountRepository.loginWithGoogle(
-                            idToken = idToken,
-                            deviceId = deviceId,
-                            deviceName = deviceName
-                        )
+                        accountRepository.loginWithGoogle(idToken = idToken)
                     }
 
-                    when {
-                        authResult.isSuccess -> {
+                    when (authResult) {
+                        is GoogleLoginOutcome.Success -> {
                             runCatching {
                                 securityManager?.logSecurityEvent(
                                     event = "GOOGLE_LOGIN_SUCCESS",
@@ -546,19 +538,24 @@ fun LoginScreen(
                             finalizeAuthenticatedSession(googleEmail)
                         }
 
-                        authResult.isDeviceLimitExceeded -> {
+                        is GoogleLoginOutcome.DeviceLimitReached -> {
                             pendingAuthSource = PendingAuthSource.GOOGLE
                             cachedGoogleIdToken = idToken
+                            pendingSwitchToken = authResult.switchToken
                             maxAllowedDevices = authResult.maxDevices
                             registeredDevices.clear()
-                            registeredDevices.addAll(authResult.activeDevices)
+                            registeredDevices.addAll(authResult.devices.toRegisteredDeviceUiList())
                             deviceModalError = null
                             showDeviceLimitModal = true
                         }
 
-                        else -> {
-                            errorMessage = authResult.errorMessage
-                                ?: "Google sign-in could not be completed."
+                        is GoogleLoginOutcome.RequiresLink -> {
+                            identifier = authResult.email
+                            errorMessage = "An account with this email already exists. Please sign in with your password to continue."
+                        }
+
+                        GoogleLoginOutcome.Cancelled -> {
+                            // User dismissed the Google sheet — no error banner
                         }
                     }
                 } else {
@@ -574,41 +571,40 @@ fun LoginScreen(
         }
     }
 
-    // Remove a registered device from AccountRepository and retry login
+    // Remove a registered device via AccountRepository.removeDeviceAndContinue,
+    // which deletes the device on the server AND completes authentication in one call.
     fun handleRemoveDevice(device: RegisteredDeviceUi) {
         if (removingDeviceId != null) return
+        val switchToken = pendingSwitchToken
+        if (switchToken.isNullOrBlank()) {
+            deviceModalError = "Login session expired. Please sign in again."
+            return
+        }
         removingDeviceId = device.id
         deviceModalError = null
 
         scope.launch {
             try {
-                val removed = withContext(Dispatchers.IO) {
-                    runCatching {
-                        accountRepository?.removeDevice(
-                            deviceIdToRemove = device.id,
-                            identifier = identifier.trim().takeIf { it.isNotEmpty() }
-                        ) ?: false
-                    }.getOrDefault(false)
+                val user = withContext(Dispatchers.IO) {
+                    accountRepository?.removeDeviceAndContinue(
+                        switchToken = switchToken,
+                        deviceToRemoveId = device.id
+                    )
                 }
-
-                if (removed) {
+                if (user != null) {
                     runCatching {
                         securityManager?.logSecurityEvent(
                             event = "DEVICE_REMOVED_FOR_LOGIN",
                             details = "Removed device ${device.deviceName} (${device.id})"
                         )
                     }
-                    registeredDevices.removeAll { it.id == device.id }
-
-                    // If we are now under the device limit, automatically retry sign-in
-                    if (registeredDevices.size < maxAllowedDevices) {
-                        showDeviceLimitModal = false
-                        if (pendingAuthSource == PendingAuthSource.GOOGLE && !cachedGoogleIdToken.isNullOrBlank()) {
-                            submitGoogleLogin()
-                        } else {
-                            submitCredentialsLogin()
-                        }
-                    }
+                    showDeviceLimitModal = false
+                    pendingSwitchToken = null
+                    pendingAuthSource = PendingAuthSource.CREDENTIALS
+                    cachedGoogleIdToken = null
+                    val usedIdentifier = identifier.trim().takeIf { it.isNotEmpty() }
+                        ?: user.email.ifBlank { "user" }
+                    finalizeAuthenticatedSession(usedIdentifier)
                 } else {
                     deviceModalError = "Could not remove ${device.deviceName}. Please try again."
                 }
@@ -723,8 +719,7 @@ fun LoginScreen(
                     Column(modifier = Modifier.fillMaxWidth()) {
                         MedvixAlertBanner(
                             message = errorMessage.orEmpty(),
-                            kind = MedvixAlertKind.ERROR,
-                            onDismiss = { errorMessage = null }
+                            kind = MedvixAlertKind.ERROR
                         )
                         Spacer(modifier = Modifier.height(14.dp))
                     }
@@ -937,6 +932,7 @@ fun LoginScreen(
             onRemoveDevice = ::handleRemoveDevice,
             onRetrySignIn = {
                 showDeviceLimitModal = false
+                pendingSwitchToken = null
                 if (pendingAuthSource == PendingAuthSource.GOOGLE && !cachedGoogleIdToken.isNullOrBlank()) {
                     submitGoogleLogin()
                 } else {
@@ -946,6 +942,7 @@ fun LoginScreen(
             onDismiss = {
                 if (removingDeviceId == null) {
                     showDeviceLimitModal = false
+                    pendingSwitchToken = null
                 }
             }
         )
@@ -1725,4 +1722,42 @@ private tailrec fun Context.findActivity(): Activity? = when (this) {
     is Activity -> this
     is ContextWrapper -> baseContext.findActivity()
     else -> null
+}
+
+// ============================================================================
+// 9. JSON → RegisteredDeviceUi CONVERSION HELPER
+// ============================================================================
+
+/**
+ * Converts the server's `devices: JsonArray` payload (from `LoginOutcome.DeviceLimitReached`
+ * or `GoogleLoginOutcome.DeviceLimitReached`) into UI-ready [RegisteredDeviceUi] items.
+ *
+ * Field-name fallbacks cover the plausible Convex schemas: `deviceId`/`id`,
+ * `deviceName`/`name`/`deviceInfo.deviceName`, `lastActive`/`lastActiveAt`/`lastSeen`.
+ */
+private fun JsonArray.toRegisteredDeviceUiList(): List<RegisteredDeviceUi> {
+    return mapNotNull { element ->
+        runCatching {
+            val obj = element.jsonObject
+            val deviceInfo = obj["deviceInfo"]?.takeIf { it is JsonObject }?.jsonObject
+            val id = obj["deviceId"]?.jsonPrimitive?.contentOrNull
+                ?: obj["id"]?.jsonPrimitive?.contentOrNull
+                ?: return@runCatching null
+            RegisteredDeviceUi(
+                id = id,
+                deviceName = obj["deviceName"]?.jsonPrimitive?.contentOrNull
+                    ?: deviceInfo?.get("deviceName")?.jsonPrimitive?.contentOrNull
+                    ?: obj["name"]?.jsonPrimitive?.contentOrNull
+                    ?: "Unknown device",
+                platform = obj["platform"]?.jsonPrimitive?.contentOrNull
+                    ?: deviceInfo?.get("platform")?.jsonPrimitive?.contentOrNull
+                    ?: "Android",
+                lastActive = obj["lastActive"]?.jsonPrimitive?.contentOrNull
+                    ?: obj["lastActiveAt"]?.jsonPrimitive?.contentOrNull
+                    ?: obj["lastSeen"]?.jsonPrimitive?.contentOrNull
+                    ?: "Recently",
+                isCurrentDevice = (obj["isCurrentDevice"] as? JsonPrimitive)?.booleanOrNull ?: false
+            )
+        }.getOrNull()
+    }
 }
