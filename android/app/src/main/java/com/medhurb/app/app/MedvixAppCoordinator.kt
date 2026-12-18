@@ -214,9 +214,9 @@ class MedvixAppCoordinator(
         val startedAt = SystemClock.elapsedRealtime()
         val deferred = scope.async(Dispatchers.IO) {
             try {
-                val identity = deviceIntegrity.buildDeviceIdentity()
+                val identity = deviceIntegrity.buildDeviceIdentity(appContext)
                 val elapsed = SystemClock.elapsedRealtime() - startedAt
-                Log.i(TAG, "[Device] Ready in ${elapsed}ms -> ${identity.deviceId} (${identity.platform})")
+                Log.i(TAG, "[Device] Ready in ${elapsed}ms -> ${identity.deviceId} (${identity.deviceInfo.platform})")
                 identity
             } catch (e: Exception) {
                 Log.w(TAG, "[Device] Warm-up failed: ${e.message}")
