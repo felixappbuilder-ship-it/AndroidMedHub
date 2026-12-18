@@ -39,7 +39,7 @@ import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import androidx.navigation.navArgument
 import com.medhurb.app.MedvixApplication
-import com.medhurb.app.core.event.AppEvent
+import com.medhurb.app.core.events.AppEvent
 import com.medhurb.app.system.notifications.NotificationHelper
 import com.medhurb.app.system.notifications.StudyReminderWorker
 import com.medhurb.app.ui.auth.LoginScreen
