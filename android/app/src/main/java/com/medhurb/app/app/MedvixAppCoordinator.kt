@@ -27,7 +27,7 @@ import com.medhurb.app.data.local.prefs.AppPreferences
 import com.medhurb.app.data.repository.AccountRepository
 import com.medhurb.app.data.repository.BillingRepository
 import com.medhurb.app.data.repository.NotificationRepository
-import com.medhurb.app.data.repository.ReferralRepository
+import com.medhurb.app.data.repository.AccountRepository
 import com.medhurb.app.data.sync.SyncManager
 import com.medhurb.app.system.review.PlayReviewManager
 import com.medhurb.app.system.update.PlayUpdateManager
@@ -65,7 +65,7 @@ import kotlin.coroutines.resume
  *  - Batch 1: [DeviceIntegrity], [MonotonicClock], [NetworkMonitor], [AppEventBus]
  *  - Batch 2: [MedVixDatabase], [StorageLayout], [AppPreferences], [SyncManager]
  *  - Batch 3: [AccountRepository], [BillingRepository]
- *  - Batch 4: [ReferralRepository]
+ *  - Batch 4: [AccountRepository]
  *  - File 1:  [AppRoutes] & [AppRoute]
  *  - File 2:  [PlayUpdateManager]
  *  - File 3:  [PlayReviewManager]
@@ -83,7 +83,7 @@ class MedvixAppCoordinator(
     private val appEventBus: AppEventBus,
     private val accountRepository: AccountRepository,
     private val billingRepository: BillingRepository,
-    private val referralRepository: ReferralRepository,
+    private val AccountRepository: AccountRepository,
     private val syncManager: SyncManager,
     val notificationRepository: NotificationRepository,
     val playUpdateManager: PlayUpdateManager,
@@ -321,7 +321,7 @@ class MedvixAppCoordinator(
             is IncomingTarget.Screen -> {
                 target.extractedReferralCode?.let { code ->
                     if (!appAuthenticated) {
-                        referralRepository.savePendingReferralCode(code)
+                        accountRepository.savePendingReferralCode(code)
                     }
                 }
                 _commands.tryEmit(CoordinatorCommand.Navigate(target.route))
@@ -353,7 +353,7 @@ class MedvixAppCoordinator(
             val result = queryInstallReferrerOnce()
             if (result.checked) {
                 if (!result.referralCode.isNullOrBlank()) {
-                    referralRepository.savePendingReferralCode(result.referralCode)
+                    accountRepository.savePendingReferralCode(result.referralCode)
                 }
                 return@withContext result.deferredRouteUrl
             }
@@ -532,9 +532,9 @@ class MedvixAppCoordinator(
                     val q = AppRoutes.extractQuery(url)
                     (q["ref"] ?: q["referral"])?.takeIf { it.isNotBlank() }
                 }
-                val activeReferral = refFromUrl ?: referralRepository.getPendingReferralCode()
+                val activeReferral = refFromUrl ?: accountRepository.getStoredReferralCode()
                 if (!activeReferral.isNullOrBlank()) {
-                    referralRepository.savePendingReferralCode(activeReferral)
+                    appPreferences.setStoredReferralCode(activeReferral)
                     _bootstrapState.update { it.copy(referralCodeBadge = activeReferral) }
                 }
 
@@ -641,7 +641,7 @@ class MedvixAppCoordinator(
                     (q["ref"] ?: q["referral"])?.takeIf { it.isNotBlank() }
                 }
                 if (!urlCode.isNullOrBlank()) {
-                    referralRepository.savePendingReferralCode(urlCode)
+                    appPreferences.setStoredReferralCode(urlCode)
                     Log.i(TAG, "[App] Referral code detected: $urlCode")
                 }
             }
@@ -693,14 +693,15 @@ class MedvixAppCoordinator(
 
         // Validate referral code if user is not yet authenticated
         if (accountRepository.getAccessToken().isNullOrBlank()) {
-            val pendingRef = referralRepository.getPendingReferralCode()
+            val pendingRef = accountRepository.getStoredReferralCode()
             if (!pendingRef.isNullOrBlank()) {
                 runCatching {
-                    val valid = referralRepository.validateReferralCode(pendingRef)
-                    if (!valid) {
-                        Log.w(TAG, "[App] Referral invalid, clearing")
-                        referralRepository.clearPendingReferralCode()
-                    }
+val validation = accountRepository.validateReferralCode(pendingRef)
+
+if (!validation.valid) {
+    Log.w(TAG, "[App] Referral invalid, clearing")
+    accountRepository.clearStoredReferralCode()
+}
                 }
             }
         }
