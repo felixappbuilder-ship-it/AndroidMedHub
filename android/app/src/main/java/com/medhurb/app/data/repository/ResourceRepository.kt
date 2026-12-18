@@ -1,8 +1,8 @@
 package com.medhurb.app.data.repository
 
 import android.content.Context
-import com.medhurb.app.core.event.AppEvent
-import com.medhurb.app.core.event.AppEventBus
+import com.medhurb.app.core.events.AppEvent
+import com.medhurb.app.core.events.AppEventBus
 import com.medhurb.app.core.network.ConvexClient
 import com.medhurb.app.core.network.NetworkMonitor
 import com.medhurb.app.data.local.dao.AnalyticsDao
