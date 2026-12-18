@@ -27,7 +27,6 @@ import com.medhurb.app.data.local.prefs.AppPreferences
 import com.medhurb.app.data.repository.AccountRepository
 import com.medhurb.app.data.repository.BillingRepository
 import com.medhurb.app.data.repository.NotificationRepository
-import com.medhurb.app.data.repository.ReferralRepository
 import com.medhurb.app.data.sync.SyncManager
 import com.medhurb.app.system.review.PlayReviewManager
 import com.medhurb.app.system.update.PlayUpdateManager
@@ -83,7 +82,6 @@ class MedvixAppCoordinator(
     private val appEventBus: AppEventBus,
     private val accountRepository: AccountRepository,
     private val billingRepository: BillingRepository,
-    private val referralRepository: ReferralRepository,
     private val syncManager: SyncManager,
     val notificationRepository: NotificationRepository,
     val playUpdateManager: PlayUpdateManager,
@@ -321,7 +319,7 @@ class MedvixAppCoordinator(
             is IncomingTarget.Screen -> {
                 target.extractedReferralCode?.let { code ->
                     if (!appAuthenticated) {
-                        referralRepository.savePendingReferralCode(code)
+                        scope.launch(Dispatchers.IO) { appPreferences.setStoredReferralCode(code) }
                     }
                 }
                 _commands.tryEmit(CoordinatorCommand.Navigate(target.route))
@@ -353,7 +351,7 @@ class MedvixAppCoordinator(
             val result = queryInstallReferrerOnce()
             if (result.checked) {
                 if (!result.referralCode.isNullOrBlank()) {
-                    referralRepository.savePendingReferralCode(result.referralCode)
+                    appPreferences.setStoredReferralCode(result.referralCode)
                 }
                 return@withContext result.deferredRouteUrl
             }
