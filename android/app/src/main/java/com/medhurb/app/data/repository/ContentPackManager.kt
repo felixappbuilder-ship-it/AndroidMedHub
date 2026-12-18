@@ -8,7 +8,7 @@ import androidx.work.NetworkType
 import androidx.work.PeriodicWorkRequestBuilder
 import androidx.work.WorkManager
 import androidx.work.WorkerParameters
-import com.medhurb.app.core.event.AppEventBus
+import com.medhurb.app.core.events.AppEventBus
 import com.medhurb.app.core.network.ConvexClient
 import com.medhurb.app.core.network.NetworkMonitor
 import com.medhurb.app.data.local.dao.AnalyticsDao

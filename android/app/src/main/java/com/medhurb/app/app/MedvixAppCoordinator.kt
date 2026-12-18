@@ -12,8 +12,8 @@ import android.util.Log
 import androidx.core.content.ContextCompat
 import com.android.installreferrer.api.InstallReferrerClient
 import com.android.installreferrer.api.InstallReferrerStateListener
-import com.medhurb.app.core.event.AppEvent
-import com.medhurb.app.core.event.AppEventBus
+import com.medhurb.app.core.events.AppEvent
+import com.medhurb.app.core.events.AppEventBus
 import com.medhurb.app.core.navigation.AppRoute
 import com.medhurb.app.core.navigation.AppRoutes
 import com.medhurb.app.core.navigation.IncomingTarget
@@ -21,13 +21,12 @@ import com.medhurb.app.core.navigation.NavPayloadStore
 import com.medhurb.app.core.network.NetworkMonitor
 import com.medhurb.app.core.security.DeviceIntegrity
 import com.medhurb.app.core.security.MonotonicClock
-import com.medhurb.app.data.local.StorageLayout
-import com.medhurb.app.data.local.db.MedVixDatabase
+import com.medhurb.app.data.local.storage.StorageLayout
+import com.medhurb.app.data.local.MedVixDatabase
 import com.medhurb.app.data.local.prefs.AppPreferences
 import com.medhurb.app.data.repository.AccountRepository
 import com.medhurb.app.data.repository.BillingRepository
 import com.medhurb.app.data.repository.NotificationRepository
-import com.medhurb.app.data.repository.ReferralRepository
 import com.medhurb.app.data.sync.SyncManager
 import com.medhurb.app.system.review.PlayReviewManager
 import com.medhurb.app.system.update.PlayUpdateManager
@@ -83,7 +82,6 @@ class MedvixAppCoordinator(
     private val appEventBus: AppEventBus,
     private val accountRepository: AccountRepository,
     private val billingRepository: BillingRepository,
-    private val referralRepository: ReferralRepository,
     private val syncManager: SyncManager,
     val notificationRepository: NotificationRepository,
     val playUpdateManager: PlayUpdateManager,
@@ -216,9 +214,9 @@ class MedvixAppCoordinator(
         val startedAt = SystemClock.elapsedRealtime()
         val deferred = scope.async(Dispatchers.IO) {
             try {
-                val identity = deviceIntegrity.buildDeviceIdentity()
+                val identity = deviceIntegrity.buildDeviceIdentity(appContext)
                 val elapsed = SystemClock.elapsedRealtime() - startedAt
-                Log.i(TAG, "[Device] Ready in ${elapsed}ms -> ${identity.deviceId} (${identity.platform})")
+                Log.i(TAG, "[Device] Ready in ${elapsed}ms -> ${identity.deviceId} (${identity.deviceInfo.platform})")
                 identity
             } catch (e: Exception) {
                 Log.w(TAG, "[Device] Warm-up failed: ${e.message}")
@@ -321,7 +319,7 @@ class MedvixAppCoordinator(
             is IncomingTarget.Screen -> {
                 target.extractedReferralCode?.let { code ->
                     if (!appAuthenticated) {
-                        referralRepository.savePendingReferralCode(code)
+                        scope.launch(Dispatchers.IO) { appPreferences.setStoredReferralCode(code) }
                     }
                 }
                 _commands.tryEmit(CoordinatorCommand.Navigate(target.route))
@@ -353,7 +351,7 @@ class MedvixAppCoordinator(
             val result = queryInstallReferrerOnce()
             if (result.checked) {
                 if (!result.referralCode.isNullOrBlank()) {
-                    referralRepository.savePendingReferralCode(result.referralCode)
+                    appPreferences.setStoredReferralCode(result.referralCode)
                 }
                 return@withContext result.deferredRouteUrl
             }
@@ -524,7 +522,7 @@ class MedvixAppCoordinator(
                 } ?: false
 
                 val hasToken = !accountRepository.getAccessToken().isNullOrBlank()
-                appAuthenticated = accountRepository.isAuthenticated() || hasToken
+                appAuthenticated = accountRepository.checkAuth() || hasToken
                 appInitialized = true
 
                 // Detect any referral code from inbound deep link or stored pending code

@@ -208,7 +208,7 @@ fun WelcomeScreen(
     LaunchedEffect(container) {
         if (container != null) {
             val authenticated = withContext(Dispatchers.IO) {
-                runCatching { container.accountRepository.isAuthenticated() }.getOrDefault(false)
+                runCatching { container.accountRepository.checkAuth() }.getOrDefault(false)
             }
             if (authenticated) {
                 onAlreadyAuthenticated()

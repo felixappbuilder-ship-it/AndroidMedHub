@@ -3,24 +3,23 @@ package com.medhurb.app
 import android.app.Application
 import android.content.Context
 import com.medhurb.app.app.MedvixAppCoordinator
-import com.medhurb.app.core.event.AppEventBus
+import com.medhurb.app.core.events.AppEventBus
 import com.medhurb.app.core.network.ConvexClient
 import com.medhurb.app.core.network.NetworkMonitor
 import com.medhurb.app.core.security.DeviceIntegrity
 import com.medhurb.app.core.security.MonotonicClock
-import com.medhurb.app.data.local.StorageLayout
-import com.medhurb.app.data.local.db.MedVixDatabase
+import com.medhurb.app.data.local.storage.StorageLayout
+import com.medhurb.app.data.local.MedVixDatabase
 import com.medhurb.app.data.local.prefs.AppPreferences
 import com.medhurb.app.data.repository.AccountRepository
 import com.medhurb.app.data.repository.AnalyticsRepository
 import com.medhurb.app.data.repository.BillingRepository
 import com.medhurb.app.data.repository.NotificationRepository
 import com.medhurb.app.data.repository.QuestionRepository
-import com.medhurb.app.data.repository.ReferralRepository
 import com.medhurb.app.data.repository.ResourceRepository
 import com.medhurb.app.data.sync.SyncManager
-import com.medhurb.app.domain.analytics.MedVixEngine
-import com.medhurb.app.domain.analytics.PerformanceRatingEngine
+import com.medhurb.app.domain.intelligence.MedVixEngine
+import com.medhurb.app.domain.rating.PerformanceRatingEngine
 import com.medhurb.app.domain.viewer.DocumentVaultManager
 import com.medhurb.app.system.notifications.NotificationHelper
 import com.medhurb.app.system.notifications.StudyReminderWorker
@@ -87,8 +86,8 @@ class MedvixAppContainer(
     val appContext: Context
 ) {
     // ── Batch 1: Core Security, Network & Event Bus ─────────────────────────
-    val appEventBus = AppEventBus()
-    val appPreferences = AppPreferences(appContext)
+    val appEventBus = AppEventBus
+    val appPreferences = AppPreferences.getInstance(appContext)
     val networkMonitor = NetworkMonitor(appContext)
     val deviceIntegrity = DeviceIntegrity(appContext, appPreferences)
     val monotonicClock = MonotonicClock(appPreferences, appEventBus)
@@ -99,65 +98,37 @@ class MedvixAppContainer(
 
     // ── Batch 2: Encrypted Room Database, Storage Layout & Sync Manager ─────
     val database: MedVixDatabase = MedVixDatabase.getInstance(appContext)
-    val storageLayout = StorageLayout(appContext, appPreferences)
+    val storageLayout = StorageLayout
 
-    // ── Batch 3: Auth, User Profile & Billing (M-Pesa + Play Billing) ───────
-    val accountRepository = AccountRepository(
-        convexClient = convexClient,
-        userDao = database.userDao(),
-        appPreferences = appPreferences,
-        deviceIntegrity = deviceIntegrity,
-        appEventBus = appEventBus
+    // ── Batch 3: Account, Billing & Sync ────────────────────────────────────
+    // These repositories own their lifecycle and expose process-wide factories.
+    val accountRepository = AccountRepository.getInstance(appContext)
+    val billingRepository = BillingRepository.getInstance(appContext)
+    val syncManager = SyncManager.initialize(
+        context = appContext,
+        convexUrl = BuildConfig.CONVEX_URL,
+        tokenProvider = accountRepository
     )
 
-    val billingRepository = BillingRepository(
-        appContext = appContext,
-        convexClient = convexClient,
-        subscriptionDao = database.subscriptionDao(),
-        appPreferences = appPreferences,
-        accountRepository = accountRepository,
-        deviceIntegrity = deviceIntegrity,
-        networkMonitor = networkMonitor
-    )
-
-    // ── Batch 4: Analytics, Performance Rating & Referrals ──────────────────
-    val medVixEngine = MedVixEngine()
+    // ── Batch 4: Analytics & Performance ─────────────────────────────────────
     val performanceRatingEngine = PerformanceRatingEngine()
-
     val analyticsRepository = AnalyticsRepository(
-        convexClient = convexClient,
+        examDao = database.examDao(),
+        userDao = database.userDao(),
         analyticsDao = database.analyticsDao(),
-        accountRepository = accountRepository,
+        appPreferences = appPreferences,
+        syncManager = syncManager,
         networkMonitor = networkMonitor,
-        medVixEngine = medVixEngine,
         ratingEngine = performanceRatingEngine
     )
 
-    val referralRepository = ReferralRepository(
-        convexClient = convexClient,
-        appPreferences = appPreferences,
-        accountRepository = accountRepository,
-        networkMonitor = networkMonitor
-    )
-
-    // ── Batch 5: Question Bank & Offline Sync ───────────────────────────────
+    // ── Batch 5: Question Bank ───────────────────────────────────────────────
     val questionRepository = QuestionRepository(
-        convexClient = convexClient,
+        context = appContext,
         questionDao = database.questionDao(),
-        appPreferences = appPreferences,
-        accountRepository = accountRepository,
-        networkMonitor = networkMonitor
-    )
-
-    val syncManager = SyncManager(
-        convexClient = convexClient,
-        database = database,
-        appPreferences = appPreferences,
-        accountRepository = accountRepository,
-        billingRepository = billingRepository,
-        questionRepository = questionRepository,
-        analyticsRepository = analyticsRepository,
-        networkMonitor = networkMonitor
+        fileMetaDao = database.fileMetaDao(),
+        analyticsDao = database.analyticsDao(),
+        analyticsRepository = analyticsRepository
     )
 
     // ── Batch 6: Resource Library & Native Document Vault ───────────────────
@@ -210,7 +181,6 @@ class MedvixAppContainer(
         appEventBus = appEventBus,
         accountRepository = accountRepository,
         billingRepository = billingRepository,
-        referralRepository = referralRepository,
         syncManager = syncManager,
         notificationRepository = notificationRepository,
         playUpdateManager = playUpdateManager,
