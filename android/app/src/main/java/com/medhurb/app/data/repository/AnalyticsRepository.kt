@@ -1160,4 +1160,43 @@ class AnalyticsRepository(
         val totalExams = exams.size
         val totalQuestions = exams.sumOf { it.totalQuestions }
         val totalCorrect = exams.sumOf { it.score }
-        val percentages = exams.map { (it.score
+        val percentages = exams.map { (it.score\n        val percentages = exams.map { exam ->
+            when {
+                exam.scorePercentage > 0.0 -> exam.scorePercentage
+                exam.totalQuestions > 0 -> (exam.score / exam.totalQuestions.toDouble()) * 100.0
+                else -> 0.0
+            }.coerceIn(0.0, 100.0)
+        }
+        val averageScore = percentages.average()
+        val bestScore = percentages.maxOrNull() ?: 0.0
+        val worstScore = percentages.minOrNull() ?: 0.0
+        val totalTimeSpentSec = exams.sumOf { it.timeSpent.coerceAtLeast(0L) }
+        val averageTimePerQuestionSec =
+            if (totalQuestions > 0) totalTimeSpentSec.toDouble() / totalQuestions else 0.0
+
+        // Count consecutive calendar days with at least one completed exam.
+        // A streak remains active if the latest exam was today or yesterday.
+        val examDates = exams.mapNotNull { exam ->
+            runCatching { java.time.LocalDate.parse(exam.date.take(10)) }.getOrNull()
+        }.toSet()
+        var streakCursor = java.time.LocalDate.now()
+        if (streakCursor !in examDates) streakCursor = streakCursor.minusDays(1)
+        var streakDays = 0
+        while (streakCursor in examDates) {
+            streakDays++
+            streakCursor = streakCursor.minusDays(1)
+        }
+
+        return AnalyticsSummary(
+            totalExams = totalExams,
+            totalQuestions = totalQuestions,
+            totalCorrect = totalCorrect,
+            averageScore = averageScore,
+            bestScore = bestScore,
+            worstScore = worstScore,
+            totalTimeSpentSec = totalTimeSpentSec,
+            averageTimePerQuestionSec = averageTimePerQuestionSec,
+            streakDays = streakDays
+        )
+    }
+}
