@@ -19,13 +19,10 @@ class NetworkMonitor(context: Context) {
         appContext.getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager
 
     private val _isOnline = MutableStateFlow(readCurrentConnectivity())
-    val isOnlineFlow: StateFlow<Boolean> = _isOnline.asStateFlow()
+    val isOnline: StateFlow<Boolean> = _isOnline.asStateFlow()
+    val isOnlineFlow: StateFlow<Boolean> = isOnline
 
-    /** Current connectivity snapshot for synchronous decisions. */
-    val isOnline: Boolean
-        get() = _isOnline.value
-
-    /** Compatibility method for repository call sites. */
+    /** Compatibility method for synchronous repository decisions. */
     fun isOnline(): Boolean = _isOnline.value
 
     private val callback = object : ConnectivityManager.NetworkCallback() {
