@@ -72,6 +72,7 @@ class MedvixApplication : Application() {
         @Volatile
         private var instance: MedvixApplication? = null
 
+        @JvmStatic
         fun from(context: Context): MedvixApplication =
             (context.applicationContext as? MedvixApplication)
                 ?: instance
@@ -161,18 +162,25 @@ class MedvixAppContainer(
 
     // ── Batch 6: Resource Library & Native Document Vault ───────────────────
     val resourceRepository = ResourceRepository(
+        context = appContext,
         convexClient = convexClient,
-        resourceDao = database.resourceDao(),
-        storageLayout = storageLayout,
-        accountRepository = accountRepository,
-        networkMonitor = networkMonitor
+        networkMonitor = networkMonitor,
+        billingRepository = billingRepository,
+        appPreferences = appPreferences,
+        questionRepository = questionRepository,
+        fileMetaDao = database.fileMetaDao(),
+        analyticsDao = database.analyticsDao(),
+        appEventBus = appEventBus
     )
 
     val documentVaultManager = DocumentVaultManager(
-        appContext = appContext,
+        context = appContext,
         resourceRepository = resourceRepository,
-        storageLayout = storageLayout,
-        billingRepository = billingRepository
+        billingRepository = billingRepository,
+        questionRepository = questionRepository,
+        fileMetaDao = database.fileMetaDao(),
+        analyticsDao = database.analyticsDao(),
+        appEventBus = appEventBus
     )
 
     // ── Batch 8 & Files 2–4: Play Updates, Play Review & Notifications ──────

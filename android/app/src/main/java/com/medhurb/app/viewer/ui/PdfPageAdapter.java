@@ -3,6 +3,7 @@ package com.medhurb.app.viewer.ui;
 import android.content.Context;
 import android.graphics.Color;
 import android.util.SparseArray;
+import android.view.View;
 import android.view.ViewGroup;
 
 import androidx.annotation.NonNull;
@@ -191,6 +192,10 @@ public final class PdfPageAdapter extends RecyclerView.Adapter<PdfPageAdapter.Pa
      */
     public void enqueuePendingRestore(int pageIndex, @NonNull ViewportState state) {
         if (pageIndex < 0 || pageIndex >= getItemCount()) return;
+        if (scrollMode == ScrollMode.VERTICAL_CONTINUOUS) {
+            setContinuousViewportState(state.zoom, state.panX);
+            return;
+        }
         pendingRestoreByPage.put(pageIndex, state);
         this.sharedZoomScale = clampZoom(state.zoom);
         this.sharedNormalizedScrollX = clampNormalized(state.panX);
@@ -231,6 +236,10 @@ public final class PdfPageAdapter extends RecyclerView.Adapter<PdfPageAdapter.Pa
                                  float normalizedScrollX,
                                  float normalizedScrollY,
                                  @Nullable DocumentCanvasView sourceView) {
+        if (scrollMode == ScrollMode.VERTICAL_CONTINUOUS) {
+            setContinuousViewportState(zoomScale, normalizedScrollX);
+            return;
+        }
         float clampedZoom = clampZoom(zoomScale);
         float clampedX = clampNormalized(normalizedScrollX);
         float clampedY = clampNormalized(normalizedScrollY);
@@ -279,18 +288,52 @@ public final class PdfPageAdapter extends RecyclerView.Adapter<PdfPageAdapter.Pa
         return sharedNormalizedScrollX;
     }
 
+    /**
+     * Authoritative viewport update for continuous vertical mode. Applies shared
+     * zoom and normalized horizontal pan directly to attached pages without
+     * issuing adapter item-change notifications.
+     */
+    public void setContinuousViewportState(float zoomScale, float normalizedPanX) {
+        if (scrollMode != ScrollMode.VERTICAL_CONTINUOUS) {
+            return;
+        }
+
+        sharedZoomScale = clampZoom(zoomScale);
+        sharedNormalizedScrollX = clampNormalized(normalizedPanX);
+        sharedNormalizedScrollY = 0f;
+
+        RecyclerView rv = this.attachedRecyclerView;
+        if (rv == null) {
+            return;
+        }
+
+        for (int i = 0; i < rv.getChildCount(); i++) {
+            View child = rv.getChildAt(i);
+            if (child instanceof DocumentCanvasView) {
+                ((DocumentCanvasView) child).applyContinuousViewportState(
+                        sharedZoomScale,
+                        sharedNormalizedScrollX
+                );
+            }
+        }
+    }
+
     private void applySharedViewportToView(@NonNull DocumentCanvasView view, boolean relayoutItem) {
-        float targetY = (scrollMode == ScrollMode.VERTICAL_CONTINUOUS)
-                ? 0.5f
-                : sharedNormalizedScrollY;
+        if (scrollMode == ScrollMode.VERTICAL_CONTINUOUS) {
+            view.applyContinuousViewportState(sharedZoomScale, sharedNormalizedScrollX);
+            return;
+        }
         // restoreViewportNormalized() already requests layout when zoom changes.
         // Avoid issuing a second layout request during every pinch update.
-        view.restoreViewportNormalized(sharedZoomScale, sharedNormalizedScrollX, targetY);
+        view.restoreViewportNormalized(sharedZoomScale, sharedNormalizedScrollX, sharedNormalizedScrollY);
     }
 
     private static float clampZoom(float z) {
-        if (Float.isNaN(z) || Float.isInfinite(z)) return 1.0f;
-        return Math.max(1.0f, Math.min(5.0f, z));
+        if (Float.isNaN(z) || Float.isInfinite(z)) return DocumentCanvasView.MIN_ZOOM_FACTOR;
+        return Math.max(
+                DocumentCanvasView.MIN_ZOOM_FACTOR,
+                Math.min(DocumentCanvasView.MAX_ZOOM_FACTOR, z)
+        );
     }
 
     private static float clampNormalized(float v) {
@@ -364,18 +407,23 @@ public final class PdfPageAdapter extends RecyclerView.Adapter<PdfPageAdapter.Pa
         prefetchInFlight.remove(position);
         activePrefetchTasks.remove(position);
 
-        // Apply pending per-page restore if queued (navigation / activity-restore).
-        ViewportState pending = pendingRestoreByPage.get(position);
-        if (pending != null) {
-            pendingRestoreByPage.remove(position);
-            this.sharedZoomScale = clampZoom(pending.zoom);
-            this.sharedNormalizedScrollX = clampNormalized(pending.panX);
-            this.sharedNormalizedScrollY = clampNormalized(pending.panY);
-            applySharedViewportToView(view, true);
-        } else if (sharedZoomScale > 1.001f
-                || Math.abs(sharedNormalizedScrollX - 0.5f) > 0.001f
-                || Math.abs(sharedNormalizedScrollY) > 0.001f) {
-            applySharedViewportToView(view, true);
+        if (scrollMode == ScrollMode.VERTICAL_CONTINUOUS) {
+            // Document-wide viewport state always wins in continuous mode.
+            view.applyContinuousViewportState(sharedZoomScale, sharedNormalizedScrollX);
+        } else {
+            // Preserve existing per-page restore behavior for paged mode.
+            ViewportState pending = pendingRestoreByPage.get(position);
+            if (pending != null) {
+                pendingRestoreByPage.remove(position);
+                this.sharedZoomScale = clampZoom(pending.zoom);
+                this.sharedNormalizedScrollX = clampNormalized(pending.panX);
+                this.sharedNormalizedScrollY = clampNormalized(pending.panY);
+                applySharedViewportToView(view, true);
+            } else if (sharedZoomScale > 1.001f
+                    || Math.abs(sharedNormalizedScrollX - 0.5f) > 0.001f
+                    || Math.abs(sharedNormalizedScrollY) > 0.001f) {
+                applySharedViewportToView(view, true);
+            }
         }
     }
 
@@ -460,6 +508,10 @@ public final class PdfPageAdapter extends RecyclerView.Adapter<PdfPageAdapter.Pa
     public void setScrollMode(@NonNull ScrollMode mode) {
         if (this.scrollMode == mode) return;
         this.scrollMode = mode;
+        if (mode == ScrollMode.VERTICAL_CONTINUOUS) {
+            pendingRestoreByPage.clear();
+            sharedNormalizedScrollY = 0f;
+        }
         int count = getItemCount();
         if (count > 0) {
             notifyItemRangeChanged(0, count);

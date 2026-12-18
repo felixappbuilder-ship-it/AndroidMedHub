@@ -436,12 +436,15 @@ public final class PdfDocumentEngine implements AutoCloseable {
     @NonNull private final ResolvedDocument resolvedDoc;
     @NonNull private final BitmapMemoryPool memoryPool;
     @NonNull private final String docKey;
+    // Borrowed reference owned by renderer after successful construction;
+    // accessed only under renderLock while open and never closed independently.
     @NonNull private final ParcelFileDescriptor pfd;
     @NonNull private final PdfRenderer renderer;
     @Nullable private final CompatTextDelegate compatDelegate;
 
     private final int totalPageCount;
     private final boolean previewMode;
+    private final double previewFraction;
     private final int accessiblePageCount;
     private final boolean passwordProtected;
 
@@ -513,6 +516,7 @@ private final Set<CacheKey> inFlightKeys = ConcurrentHashMap.newKeySet();    // 
                               @NonNull ParcelFileDescriptor pfd,
                               @NonNull PdfRenderer renderer,
                               boolean previewMode,
+                              double previewFraction,
                               boolean passwordProtected,
                               @Nullable CompatTextDelegate compatDelegate) {
         this.resolvedDoc = resolvedDoc;
@@ -521,12 +525,13 @@ private final Set<CacheKey> inFlightKeys = ConcurrentHashMap.newKeySet();    // 
         this.pfd = pfd;
         this.renderer = renderer;
         this.previewMode = previewMode;
+        this.previewFraction = clampPreviewFraction(previewFraction);
         this.passwordProtected = passwordProtected;
         this.compatDelegate = compatDelegate;
 
         this.totalPageCount = Math.max(0, renderer.getPageCount());
         this.accessiblePageCount = previewMode
-                ? Math.min(totalPageCount, Math.max(1, (int) Math.ceil(totalPageCount * PREVIEW_PAGE_FRACTION)))
+                ? Math.min(totalPageCount, Math.max(1, (int) Math.ceil(totalPageCount * this.previewFraction)))
                 : totalPageCount;
         this.metricsCache = new PageMetrics[this.totalPageCount];
 
@@ -562,35 +567,70 @@ private final Set<CacheKey> inFlightKeys = ConcurrentHashMap.newKeySet();    // 
                                          @Nullable String password,
                                          boolean previewMode,
                                          @Nullable CompatTextDelegate compatDelegate) throws IOException {
+        return open(context, resolvedDoc, memoryPool, password, previewMode,
+                PREVIEW_PAGE_FRACTION, compatDelegate);
+    }
+
+    @NonNull
+    public static PdfDocumentEngine open(@NonNull Context context,
+                                         @NonNull ResolvedDocument resolvedDoc,
+                                         @NonNull BitmapMemoryPool memoryPool,
+                                         @Nullable String password,
+                                         boolean previewMode,
+                                         double previewFraction,
+                                         @Nullable CompatTextDelegate compatDelegate) throws IOException {
         if (!resolvedDoc.isPdf()) {
             throw new PdfCorruptDocumentException("ResolvedDocument is not a PDF: " + resolvedDoc.mimeType, null);
         }
 
         ParcelFileDescriptor pfd = resolvedDoc.openSeekableReadOnlyPfd(context);
+        PdfRenderer renderer = null;
+        boolean rendererOwnsPfd = false;
         try {
-            PdfRenderer renderer = createPlatformRenderer(pfd, password);
+            renderer = createPlatformRenderer(pfd, password);
+            rendererOwnsPfd = true;
             if (renderer.getPageCount() <= 0) {
-                renderer.close();
                 throw new PdfCorruptDocumentException("PDF document contains 0 pages", null);
             }
-            return new PdfDocumentEngine(
+            PdfDocumentEngine engine = new PdfDocumentEngine(
                     resolvedDoc,
                     memoryPool,
                     pfd,
                     renderer,
                     previewMode,
+                    previewFraction,
                     !TextUtils.isEmpty(password),
                     compatDelegate
             );
+            renderer = null; // Ownership transferred to engine
+            return engine;
         } catch (PdfPasswordRequiredException pwdEx) {
-            MedvixStorageResolver.safeClose(pfd);
+            closeOnOpenFailure(renderer, pfd, rendererOwnsPfd);
             throw pwdEx;
+        } catch (PdfCorruptDocumentException corruptEx) {
+            closeOnOpenFailure(renderer, pfd, rendererOwnsPfd);
+            throw corruptEx;
         } catch (IOException ioEx) {
-            MedvixStorageResolver.safeClose(pfd);
+            closeOnOpenFailure(renderer, pfd, rendererOwnsPfd);
             throw new PdfCorruptDocumentException("Unable to parse PDF document: " + ioEx.getMessage(), ioEx);
         } catch (Throwable t) {
-            MedvixStorageResolver.safeClose(pfd);
+            closeOnOpenFailure(renderer, pfd, rendererOwnsPfd);
             throw new PdfCorruptDocumentException("Unexpected native PDF open failure", t);
+        }
+    }
+
+    private static void closeOnOpenFailure(@Nullable PdfRenderer renderer,
+                                           @Nullable ParcelFileDescriptor pfd,
+                                           boolean rendererOwnsPfd) {
+        if (rendererOwnsPfd) {
+            if (renderer != null) {
+                try {
+                    renderer.close();
+                } catch (Throwable ignored) {
+                }
+            }
+        } else {
+            MedvixStorageResolver.safeClose(pfd);
         }
     }
 
@@ -673,6 +713,17 @@ private final Set<CacheKey> inFlightKeys = ConcurrentHashMap.newKeySet();    // 
 
     public boolean isPreviewMode() {
         return previewMode;
+    }
+
+    public double getPreviewFraction() {
+        return previewFraction;
+    }
+
+    private static double clampPreviewFraction(double raw) {
+        if (Double.isNaN(raw) || Double.isInfinite(raw) || raw <= 0.0d) {
+            return PREVIEW_PAGE_FRACTION;
+        }
+        return Math.max(0.01d, Math.min(1.0d, raw));
     }
 
     public boolean isPageLockedByPreview(int pageIndex) {
@@ -1670,10 +1721,10 @@ private final Set<CacheKey> inFlightKeys = ConcurrentHashMap.newKeySet();    // 
                 }
             }
             try {
+                // PdfRenderer owns pfd and closes it here (including proxy FD teardown).
                 renderer.close();
             } catch (Throwable ignored) {
             }
-            MedvixStorageResolver.safeClose(pfd);
         } finally {
             renderLock.unlock();
         }

@@ -46,7 +46,8 @@ import java.util.UUID;
  *     files and external content:// URIs are reliably classified as PDF,
  *     RASTER_IMAGE, or SVG_IMAGE before hitting native decoders.
  *  4. Guarantees seekable ParcelFileDescriptors for PdfRenderer (automatically
- *     spooling non-seekable pipe streams from third-party content providers).
+ *     spooling non-seekable pipe streams from third-party content providers,
+ *     and delegating encrypted vault resources to SeekablePfdProvider).
  *  5. Flags removable SD-card documents so viewers can attach ACTION_MEDIA_EJECT
  *     SIGBUS protection.
  *  6. Distinguishes private MedVix library documents (isExternal = false) from
@@ -85,6 +86,17 @@ public final class MedvixStorageResolver {
 
     private MedvixStorageResolver() {
         // Static utility class
+    }
+
+    // ── Callback Interface ───────────────────────────────────────────────────
+
+    /**
+     * Supplies a fresh, seekable, read-only ParcelFileDescriptor on demand
+     * (used for encrypted vault resources backed by StorageManager proxy FDs).
+     */
+    public interface SeekablePfdProvider {
+        @NonNull
+        ParcelFileDescriptor open() throws IOException;
     }
 
     // ── Enums ────────────────────────────────────────────────────────────────
@@ -160,6 +172,7 @@ public final class MedvixStorageResolver {
         @Nullable private final File backingFile;
         @Nullable private final Uri sourceUri;
         @Nullable private final File itemDirectory;
+        @Nullable private final SeekablePfdProvider descriptorProvider;
 
         private ResolvedDocument(@NonNull DocumentKind kind,
                                  @NonNull RootType rootType,
@@ -172,7 +185,8 @@ public final class MedvixStorageResolver {
                                  boolean isExternal,
                                  @Nullable File backingFile,
                                  @Nullable Uri sourceUri,
-                                 @Nullable File itemDirectory) {
+                                 @Nullable File itemDirectory,
+                                 @Nullable SeekablePfdProvider descriptorProvider) {
             this.kind = kind;
             this.rootType = rootType;
             this.resourceId = resourceId;
@@ -185,6 +199,7 @@ public final class MedvixStorageResolver {
             this.backingFile = backingFile;
             this.sourceUri = sourceUri;
             this.itemDirectory = itemDirectory;
+            this.descriptorProvider = descriptorProvider;
         }
 
         public boolean isPdf() {
@@ -197,6 +212,10 @@ public final class MedvixStorageResolver {
 
         public boolean isExternal() {
             return isExternal;
+        }
+
+        public boolean isEncrypted() {
+            return descriptorProvider != null;
         }
 
         public boolean hasBackingFile() {
@@ -219,6 +238,14 @@ public final class MedvixStorageResolver {
          */
         @NonNull
         public ParcelFileDescriptor openSeekableReadOnlyPfd(@NonNull Context context) throws IOException {
+            if (descriptorProvider != null) {
+                ParcelFileDescriptor pfd = descriptorProvider.open();
+                if (pfd == null) {
+                    throw new IOException("SeekablePfdProvider returned null PFD");
+                }
+                return pfd;
+            }
+
             if (backingFile != null) {
                 if (!backingFile.exists() || !backingFile.canRead()) {
                     throw new IOException("Backing file not readable: " + backingFile.getAbsolutePath());
@@ -245,7 +272,7 @@ public final class MedvixStorageResolver {
                 }
             }
 
-            throw new IOException("ResolvedDocument has neither backingFile nor sourceUri");
+            throw new IOException("ResolvedDocument has no backingFile, sourceUri, or descriptorProvider");
         }
 
         /**
@@ -253,6 +280,13 @@ public final class MedvixStorageResolver {
          */
         @NonNull
         public InputStream openInputStream(@NonNull Context context) throws IOException {
+            if (descriptorProvider != null) {
+                ParcelFileDescriptor pfd = descriptorProvider.open();
+                if (pfd == null) {
+                    throw new IOException("SeekablePfdProvider returned null PFD");
+                }
+                return new ParcelFileDescriptor.AutoCloseInputStream(pfd);
+            }
             if (backingFile != null) {
                 return new FileInputStream(backingFile);
             }
@@ -515,6 +549,59 @@ public final class MedvixStorageResolver {
     // ── Primary Resolution Entry Points ──────────────────────────────────────
 
     /**
+     * Creates a ResolvedDocument backed by an encrypted vault descriptor provider.
+     * The underlying encrypted .mvx file is never stored as backingFile so callers
+     * cannot treat ciphertext as an ordinary PDF or image. Always marked internal
+     * (isExternal = false). Must be called on a background thread if sniffing is needed.
+     */
+    @NonNull
+    public static ResolvedDocument resolveVaultResource(@NonNull Context context,
+                                                        @NonNull String resourceId,
+                                                        @Nullable String titleHint,
+                                                        @Nullable String mimeHint,
+                                                        long byteLength,
+                                                        @Nullable File sidecarDirectory,
+                                                        boolean isRemovableStorage,
+                                                        @NonNull SeekablePfdProvider descriptorProvider) {
+        String slugId = slug(resourceId);
+        String displayName = !TextUtils.isEmpty(titleHint) ? titleHint : resourceId;
+        long resolvedLength = byteLength;
+
+        SniffResult sniff = classifyHeader(new byte[0], mimeHint, displayName);
+        if (sniff.kind == DocumentKind.UNSUPPORTED) {
+            try (ParcelFileDescriptor pfd = descriptorProvider.open()) {
+                byte[] header = readHeaderBytes(pfd.getFileDescriptor());
+                sniff = classifyHeader(header, mimeHint, displayName);
+                if (resolvedLength <= 0 && pfd.getStatSize() > 0) {
+                    resolvedLength = pfd.getStatSize();
+                }
+            } catch (IOException ignored) {
+                // Keep UNSUPPORTED; engine open surfaces decryption errors directly when metadata is known.
+            }
+        }
+
+        File resolvedSidecarDir = sidecarDirectory != null
+                ? sidecarDirectory
+                : new File(resolveActiveWriteRoot(context), itemRelativeDir(NS_FILES, COL_BLOBS, resourceId));
+
+        return new ResolvedDocument(
+                sniff.kind,
+                isRemovableStorage ? RootType.SDCARD : RootType.INTERNAL,
+                resourceId,
+                slugId,
+                displayName,
+                sniff.mimeType,
+                resolvedLength,
+                isRemovableStorage,
+                false,
+                null,
+                null,
+                resolvedSidecarDir,
+                descriptorProvider
+        );
+    }
+
+    /**
      * Resolves a downloaded MedVix library resource by its Convex resourceId across
      * all three storage roots ('internal', 'external', 'sdcard').
      * Always marks the resulting document as internal (isExternal = false).
@@ -677,6 +764,7 @@ public final class MedvixStorageResolver {
                     external,
                     null,
                     uri,
+                    null,
                     null
             );
         } catch (Exception e) {
@@ -793,7 +881,8 @@ public final class MedvixStorageResolver {
                 isExternal,
                 file,
                 null,
-                itemDir
+                itemDir,
+                null
         );
     }
 

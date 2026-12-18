@@ -196,7 +196,7 @@ class MainActivity : ComponentActivity() {
             val pdfIntent = Intent(this, MedvixPdfActivity::class.java).apply {
                 action = Intent.ACTION_VIEW
                 setDataAndType(resolvedTarget.uri, resolvedTarget.mimeType)
-                putExtra("title", resolvedTarget.displayName)
+                putExtra(MedvixPdfActivity.EXTRA_TITLE, resolvedTarget.displayName)
                 addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
             }
             runCatching {

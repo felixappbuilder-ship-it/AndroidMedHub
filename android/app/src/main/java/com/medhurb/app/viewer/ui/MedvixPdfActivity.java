@@ -10,6 +10,7 @@ import android.content.Intent;
 import android.content.IntentFilter;
 import android.content.res.Configuration;
 import android.graphics.Color;
+import android.graphics.PointF;
 import android.graphics.RectF;
 import android.graphics.Typeface;
 import android.graphics.drawable.GradientDrawable;
@@ -120,11 +121,18 @@ public class MedvixPdfActivity extends AppCompatActivity implements ViewerIntera
     public static final String EXTRA_RESOURCE_ID            = "medvix.extra.RESOURCE_ID";
     public static final String EXTRA_RELATIVE_PATH          = "medvix.extra.RELATIVE_PATH";
     public static final String EXTRA_ABSOLUTE_PATH          = "medvix.extra.ABSOLUTE_PATH";
+    public static final String EXTRA_VAULT_PATH             = "medvix.extra.VAULT_PATH";
     public static final String EXTRA_TITLE                  = "medvix.extra.TITLE";
     public static final String EXTRA_MIME_TYPE              = "medvix.extra.MIME_TYPE";
+    public static final String EXTRA_DOC_CATEGORY           = "medvix.extra.DOC_CATEGORY";
     public static final String EXTRA_PREVIEW_MODE           = "medvix.extra.PREVIEW_MODE";
+    public static final String EXTRA_PREVIEW_FRACTION       = "medvix.extra.PREVIEW_FRACTION";
     public static final String EXTRA_INITIAL_PAGE           = "medvix.extra.INITIAL_PAGE";
+    public static final String EXTRA_IS_EXTERNAL            = "medvix.extra.IS_EXTERNAL";
+    public static final String EXTRA_EXTERNAL_URI           = "medvix.extra.EXTERNAL_URI";
     public static final String EXTRA_THEME                  = "medvix.extra.THEME";
+
+    public static final float DEFAULT_PREVIEW_FRACTION      = 0.10f;
 
     public static final String EXTRA_RESULT_ACTION          = "medvix.result.ACTION";
     public static final String EXTRA_RESULT_RESOURCE_ID     = "medvix.result.RESOURCE_ID";
@@ -294,6 +302,7 @@ public class MedvixPdfActivity extends AppCompatActivity implements ViewerIntera
     private LinearLayoutManager pdfLayoutManager;
     private PagerSnapHelper pagerSnapHelper;
     @Nullable private PdfPageAdapter pdfPageAdapter;
+    @Nullable private ContinuousDocumentViewportController continuousViewportController;
     private DocumentCanvasView standaloneImageCanvas;
 
     private LinearLayout loadingContainer;
@@ -564,6 +573,11 @@ public class MedvixPdfActivity extends AppCompatActivity implements ViewerIntera
             @Override
             public void onScrollStateChanged(@NonNull RecyclerView recyclerView, int newState) {
                 notifyVisiblePagesToEngine();
+                if (newState == RecyclerView.SCROLL_STATE_DRAGGING
+                        && scrollMode == ScrollMode.VERTICAL_CONTINUOUS
+                        && continuousViewportController != null) {
+                    continuousViewportController.cancelActiveGesture();
+                }
                 if (newState == RecyclerView.SCROLL_STATE_IDLE) {
                     syncCurrentPageFromScroll();
                     persistCurrentViewportState();
@@ -1917,18 +1931,23 @@ public class MedvixPdfActivity extends AppCompatActivity implements ViewerIntera
         loadingLabel.setText(passwordAttempt == null ? "Loading document…" : "Decrypting PDF…");
 
         final String resourceId = intent.getStringExtra(EXTRA_RESOURCE_ID);
+        final String vaultPath = intent.getStringExtra(EXTRA_VAULT_PATH);
         final String relativePath = intent.getStringExtra(EXTRA_RELATIVE_PATH);
         final String absolutePath = intent.getStringExtra(EXTRA_ABSOLUTE_PATH);
         final String titleHint = intent.getStringExtra(EXTRA_TITLE);
         final String mimeHint = intent.getStringExtra(EXTRA_MIME_TYPE);
         final Uri dataUri = extractIncomingUri(intent);
         final boolean reqPreview = intent.getBooleanExtra(EXTRA_PREVIEW_MODE, false);
+        final float reqPreviewFraction = clampPreviewFraction(
+                intent.getFloatExtra(EXTRA_PREVIEW_FRACTION, DEFAULT_PREVIEW_FRACTION));
         final int requestedInitialPage = intent.getIntExtra(EXTRA_INITIAL_PAGE, -1);
+        final boolean hasInternalSource = !TextUtils.isEmpty(resourceId)
+                || !TextUtils.isEmpty(vaultPath)
+                || !TextUtils.isEmpty(relativePath)
+                || !TextUtils.isEmpty(absolutePath);
         final boolean isExternalActionView = Intent.ACTION_VIEW.equals(intent.getAction())
                 && dataUri != null
-                && TextUtils.isEmpty(resourceId)
-                && TextUtils.isEmpty(relativePath)
-                && TextUtils.isEmpty(absolutePath);
+                && !hasInternalSource;
 
         this.isExternalDocument = false;
         applyExternalDocumentRestrictions();
@@ -1999,6 +2018,10 @@ public class MedvixPdfActivity extends AppCompatActivity implements ViewerIntera
         ClipData clipData = intent.getClipData();
         if (clipData != null && clipData.getItemCount() > 0) {
             return clipData.getItemAt(0).getUri();
+        }
+        String fallbackUri = intent.getStringExtra(EXTRA_EXTERNAL_URI);
+        if (!TextUtils.isEmpty(fallbackUri)) {
+            return Uri.parse(fallbackUri);
         }
         return null;
     }
@@ -2078,7 +2101,12 @@ public class MedvixPdfActivity extends AppCompatActivity implements ViewerIntera
             pdfPageAdapter = new PdfPageAdapter(
                     this, engine, store, rotationDegrees, readingTheme, scrollMode, fitMode);
             pdfPageAdapter.setViewerInteractionListener(this);
-            if (requestedInitialPage < 0 && startPage == saved.lastPageIndex) {
+            continuousViewportController = new ContinuousDocumentViewportController(
+                    pdfRecyclerView, pdfLayoutManager, pdfPageAdapter);
+
+            final boolean restoreSavedViewport =
+                    (requestedInitialPage < 0 && startPage == saved.lastPageIndex);
+            if (scrollMode != ScrollMode.VERTICAL_CONTINUOUS && restoreSavedViewport) {
                 pdfPageAdapter.scheduleInitialViewportRestore(
                         startPage, saved.zoomScale, saved.normalizedScrollX, saved.normalizedScrollY);
             }
@@ -2088,9 +2116,30 @@ public class MedvixPdfActivity extends AppCompatActivity implements ViewerIntera
             pdfRecyclerView.setVisibility(View.VISIBLE);
             standaloneImageCanvas.setVisibility(View.GONE);
 
-            if (startPage > 0) {
-                pdfRecyclerView.scrollToPosition(startPage);
+            if (scrollMode == ScrollMode.VERTICAL_CONTINUOUS) {
+                if (restoreSavedViewport) {
+                    pdfPageAdapter.setContinuousViewportState(saved.zoomScale, saved.normalizedScrollX);
+                    this.currentZoomScale = pdfPageAdapter.getSharedZoomScale();
+                    updateZoomLabel(this.currentZoomScale);
+                    continuousViewportController.restorePosition(startPage, saved.normalizedScrollY);
+                } else {
+                    this.currentZoomScale = 1.0f;
+                    this.fitMode = FitMode.FIT_WIDTH;
+                    updateZoomLabel(1.0f);
+                    if (startPage > 0) {
+                        continuousViewportController.restorePosition(startPage, 0f);
+                    }
+                }
+            } else {
+                if (!restoreSavedViewport) {
+                    this.currentZoomScale = 1.0f;
+                    updateZoomLabel(1.0f);
+                }
+                if (startPage > 0) {
+                    pdfRecyclerView.scrollToPosition(startPage);
+                }
             }
+
             pdfPageAdapter.onFocusedPageChanged(startPage);
             pdfRecyclerView.post(this::notifyVisiblePagesToEngine);
         }
@@ -2251,10 +2300,16 @@ public class MedvixPdfActivity extends AppCompatActivity implements ViewerIntera
         if (total <= 0) return;
         int clamped = Math.max(0, Math.min(total - 1, targetPage));
 
-        // Snapshot the current page's live viewport BEFORE navigating, then
-        // queue it as the target page's restore state. This keeps zoom/pan
-        // consistent across jumps even if either page gets recycled.
-        if (pdfPageAdapter != null && clamped != currentPageIndex) {
+        if (continuousViewportController != null) {
+            continuousViewportController.cancelActiveGesture();
+        }
+
+        // In paged mode, snapshot the current page's live viewport BEFORE
+        // navigating and queue it for the target page. Continuous mode keeps
+        // document-wide zoom and horizontal pan inside PdfPageAdapter.
+        if (scrollMode != ScrollMode.VERTICAL_CONTINUOUS
+                && pdfPageAdapter != null
+                && clamped != currentPageIndex) {
             PdfPageAdapter.ViewportState captured =
                     pdfPageAdapter.captureViewportFrom(currentPageIndex);
             if (captured != null) {
@@ -2339,10 +2394,28 @@ public class MedvixPdfActivity extends AppCompatActivity implements ViewerIntera
     }
 
     private void setDocumentZoomScale(float targetScale) {
-        float clamped = Math.max(1.0f, Math.min(5.0f, targetScale));
+        float clamped = Math.max(
+                DocumentCanvasView.MIN_ZOOM_FACTOR,
+                Math.min(DocumentCanvasView.MAX_ZOOM_FACTOR, targetScale));
         this.currentZoomScale = clamped;
         this.fitMode = (clamped > 1.01f) ? FitMode.CUSTOM_ZOOM : FitMode.FIT_WIDTH;
         updateZoomLabel(clamped);
+
+        if (pdfRecyclerView.getVisibility() == View.VISIBLE
+                && pdfPageAdapter != null
+                && scrollMode == ScrollMode.VERTICAL_CONTINUOUS
+                && continuousViewportController != null) {
+            continuousViewportController.animateToViewportCenter(clamped);
+            if (documentStore != null) {
+                documentStore.updateViewportPosition(
+                        currentPageIndex,
+                        clamped,
+                        pdfPageAdapter.getSharedNormalizedScrollX(),
+                        computeContinuousScrollFraction(currentPageIndex),
+                        fitMode);
+            }
+            return;
+        }
 
         float normX = 0.5f;
         float normY = 0.5f;
@@ -2427,6 +2500,10 @@ public class MedvixPdfActivity extends AppCompatActivity implements ViewerIntera
     }
 
     private void toggleScrollMode() {
+        if (continuousViewportController != null) {
+            continuousViewportController.cancelActiveGesture();
+        }
+
         ScrollMode next = (scrollMode == ScrollMode.VERTICAL_CONTINUOUS)
                 ? ScrollMode.HORIZONTAL_PAGED
                 : ScrollMode.VERTICAL_CONTINUOUS;
@@ -2442,7 +2519,11 @@ public class MedvixPdfActivity extends AppCompatActivity implements ViewerIntera
 
         if (pdfPageAdapter != null) {
             pdfPageAdapter.setScrollMode(next);
-            pdfRecyclerView.scrollToPosition(currentPageIndex);
+            if (next == ScrollMode.VERTICAL_CONTINUOUS && continuousViewportController != null) {
+                continuousViewportController.restorePosition(currentPageIndex, 0f);
+            } else {
+                pdfRecyclerView.scrollToPosition(currentPageIndex);
+            }
             if (stash != null) {
                 pdfPageAdapter.enqueuePendingRestore(currentPageIndex, stash);
             }
@@ -2941,19 +3022,88 @@ private void triggerNativePrint() {
         this.fitMode = (zoomFactor > 1.01f) ? FitMode.CUSTOM_ZOOM : FitMode.FIT_WIDTH;
         updateZoomLabel(zoomFactor);
 
+        boolean isContinuousPdf = (scrollMode == ScrollMode.VERTICAL_CONTINUOUS
+                && pdfRecyclerView.getVisibility() == View.VISIBLE);
+
         if (pdfPageAdapter != null && pdfRecyclerView.getVisibility() == View.VISIBLE) {
             pdfPageAdapter.setViewportState(zoomFactor, normalizedScrollX, normalizedScrollY, view);
         }
 
         if (documentStore != null) {
+            int storePage = isContinuousPdf ? currentPageIndex : pageIndex;
+            float savedNormY = isContinuousPdf
+                    ? computeContinuousScrollFraction(currentPageIndex)
+                    : normalizedScrollY;
             documentStore.updateViewportPosition(
-                    pageIndex, zoomFactor, normalizedScrollX, normalizedScrollY, fitMode);
+                    storePage, zoomFactor, normalizedScrollX, savedNormY, fitMode);
         }
     }
 
     @Override
     public void onUpgradePreviewRequested(int pageIndex) {
         triggerUnlockSubscription();
+    }
+
+    @Override
+    public void onContinuousPinchBegin(@NonNull DocumentCanvasView view,
+                                       int pageIndex,
+                                       @NonNull PointF pdfAnchor) {
+        if (scrollMode != ScrollMode.VERTICAL_CONTINUOUS || continuousViewportController == null) {
+            return;
+        }
+        continuousViewportController.beginPinch(view, pageIndex, pdfAnchor);
+    }
+
+    @Override
+    public void onContinuousPinch(@NonNull DocumentCanvasView view,
+                                  int pageIndex,
+                                  float scaleFactor,
+                                  float focusX,
+                                  float focusY) {
+        if (scrollMode != ScrollMode.VERTICAL_CONTINUOUS
+                || continuousViewportController == null
+                || pdfPageAdapter == null) {
+            return;
+        }
+        continuousViewportController.updatePinch(view, scaleFactor, focusX, focusY);
+        this.currentZoomScale = pdfPageAdapter.getSharedZoomScale();
+        this.fitMode = (currentZoomScale > 1.01f) ? FitMode.CUSTOM_ZOOM : FitMode.FIT_WIDTH;
+        updateZoomLabel(currentZoomScale);
+    }
+
+    @Override
+    public void onContinuousPinchEnd(@NonNull DocumentCanvasView view, int pageIndex) {
+        if (continuousViewportController != null) {
+            continuousViewportController.endPinch();
+        }
+        if (pdfPageAdapter != null) {
+            this.currentZoomScale = pdfPageAdapter.getSharedZoomScale();
+            this.fitMode = (currentZoomScale > 1.01f) ? FitMode.CUSTOM_ZOOM : FitMode.FIT_WIDTH;
+            updateZoomLabel(currentZoomScale);
+            if (currentZoomScale >= 1.03f) {
+                persistCurrentViewportState();
+            }
+        }
+    }
+
+    @Override
+    public void onContinuousZoomRequest(@NonNull DocumentCanvasView view,
+                                        int pageIndex,
+                                        float targetZoom,
+                                        float focusX,
+                                        float focusY,
+                                        boolean anchorToCenter) {
+        if (scrollMode != ScrollMode.VERTICAL_CONTINUOUS || continuousViewportController == null) {
+            return;
+        }
+        float clampedTarget = Math.max(
+                DocumentCanvasView.MIN_ZOOM_FACTOR,
+                Math.min(DocumentCanvasView.MAX_ZOOM_FACTOR, targetZoom));
+        this.currentZoomScale = clampedTarget;
+        this.fitMode = (clampedTarget > 1.01f) ? FitMode.CUSTOM_ZOOM : FitMode.FIT_WIDTH;
+        updateZoomLabel(clampedTarget);
+        continuousViewportController.animateToZoom(
+                view, clampedTarget, focusX, focusY, anchorToCenter);
     }
 
     // ── SD-Card Unmount Protection & Resource Teardown ───────────────────────
@@ -2997,6 +3147,10 @@ private void triggerNativePrint() {
             activeOutlineTask = null;
         }
         documentOutlineItems.clear();
+        if (continuousViewportController != null) {
+            continuousViewportController.release();
+            continuousViewportController = null;
+        }
         if (pdfPageAdapter != null) {
             pdfPageAdapter.shutdown();
             pdfRecyclerView.setAdapter(null);
@@ -3036,6 +3190,17 @@ private void triggerNativePrint() {
             return;
         }
 
+        // PDF continuous: store shared zoom/panX plus the page's vertical fraction.
+        if (pdfPageAdapter != null && scrollMode == ScrollMode.VERTICAL_CONTINUOUS) {
+            documentStore.updateViewportPosition(
+                    currentPageIndex,
+                    pdfPageAdapter.getSharedZoomScale(),
+                    pdfPageAdapter.getSharedNormalizedScrollX(),
+                    computeContinuousScrollFraction(currentPageIndex),
+                    fitMode);
+            return;
+        }
+
         // PDF paged: read from the currently bound page view.
         if (pdfPageAdapter != null) {
             PdfPageAdapter.ViewportState vp =
@@ -3055,6 +3220,29 @@ private void triggerNativePrint() {
                     last.normalizedScrollY,
                     fitMode);
         }
+    }
+
+    private float computeContinuousScrollFraction(int pageIndex) {
+        if (pdfLayoutManager == null || pdfRecyclerView == null) {
+            return 0f;
+        }
+        View page = pdfLayoutManager.findViewByPosition(pageIndex);
+        if (page == null || page.getHeight() <= 0) {
+            return (documentStore != null) ? documentStore.getReaderState().normalizedScrollY : 0f;
+        }
+        float scrolledPastTop = pdfRecyclerView.getPaddingTop() - page.getTop();
+        float raw = scrolledPastTop / page.getHeight();
+        if (Float.isNaN(raw) || Float.isInfinite(raw)) {
+            return 0f;
+        }
+        return Math.max(0f, Math.min(1f, raw));
+    }
+
+    private static float clampPreviewFraction(float raw) {
+        if (Float.isNaN(raw) || Float.isInfinite(raw) || raw <= 0f) {
+            return DEFAULT_PREVIEW_FRACTION;
+        }
+        return Math.max(0.01f, Math.min(1.0f, raw));
     }
 
     private void applyKeepScreenOnFlag() {

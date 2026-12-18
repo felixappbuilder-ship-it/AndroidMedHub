@@ -1,7 +1,7 @@
 package com.medhurb.app.domain.viewer
 
 import android.app.Activity
-import android.content.ComponentName
+
 import android.content.Context
 import android.content.Intent
 import android.graphics.Bitmap
@@ -33,6 +33,7 @@ import com.medhurb.app.data.repository.BillingRepository
 import com.medhurb.app.data.repository.QuestionRepository
 import com.medhurb.app.data.repository.ResourceRepository
 import com.medhurb.app.data.repository.ResourceRepository.ResourceItem
+import com.medhurb.app.viewer.ui.MedvixPdfActivity
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.withContext
@@ -92,24 +93,7 @@ class DocumentVaultManager(
 ) {
 
     companion object {
-        // Intent extras contract shared with MedvixPdfActivity (Java & Kotlin)
-        const val EXTRA_RESOURCE_ID = "extra_resource_id"
-        const val EXTRA_TITLE = "extra_title"
-        const val EXTRA_MIME_TYPE = "extra_mime_type"
-        const val EXTRA_DOC_CATEGORY = "extra_doc_category"
-        const val EXTRA_PREVIEW_MODE = "extra_preview_mode"
-        const val EXTRA_PREVIEW_FRACTION = "extra_preview_fraction"
-        const val EXTRA_INITIAL_PAGE = "extra_initial_page"
-        const val EXTRA_IS_EXTERNAL = "extra_is_external"
-        const val EXTRA_EXTERNAL_URI = "extra_external_uri"
-        const val EXTRA_VAULT_PATH = "extra_vault_path"
-
-        // Activity result extras returned by MedvixPdfActivity
-        const val RESULT_RESOURCE_ID = "result_resource_id"
-        const val RESULT_LAST_PAGE_INDEX = "result_last_page_index"
-        const val RESULT_TOTAL_PAGES = "result_total_pages"
-        const val RESULT_UNLOCK_REQUESTED = "result_unlock_requested"
-        const val RESULT_ACTION = "result_action"
+        // Intent extras and result keys are defined authoritatively in MedvixPdfActivity.
 
         const val DEFAULT_PREVIEW_FRACTION = 0.10f
 
@@ -357,15 +341,15 @@ class DocumentVaultManager(
             category == DocumentCategory.TEXT
         ) {
             val intent = buildMedvixPdfActivityIntent().apply {
-                putExtra(EXTRA_RESOURCE_ID, resourceId)
-                putExtra(EXTRA_TITLE, resolvedTitle)
-                putExtra(EXTRA_MIME_TYPE, resolvedMime)
-                putExtra(EXTRA_DOC_CATEGORY, category.name)
-                putExtra(EXTRA_PREVIEW_MODE, previewMode)
-                putExtra(EXTRA_PREVIEW_FRACTION, DEFAULT_PREVIEW_FRACTION)
-                putExtra(EXTRA_INITIAL_PAGE, initialPage)
-                putExtra(EXTRA_IS_EXTERNAL, false)
-                putExtra(EXTRA_VAULT_PATH, vaultFile.absolutePath)
+                putExtra(MedvixPdfActivity.EXTRA_RESOURCE_ID, resourceId)
+                putExtra(MedvixPdfActivity.EXTRA_TITLE, resolvedTitle)
+                putExtra(MedvixPdfActivity.EXTRA_MIME_TYPE, resolvedMime)
+                putExtra(MedvixPdfActivity.EXTRA_DOC_CATEGORY, category.name)
+                putExtra(MedvixPdfActivity.EXTRA_PREVIEW_MODE, previewMode)
+                putExtra(MedvixPdfActivity.EXTRA_PREVIEW_FRACTION, DEFAULT_PREVIEW_FRACTION)
+                putExtra(MedvixPdfActivity.EXTRA_INITIAL_PAGE, initialPage)
+                putExtra(MedvixPdfActivity.EXTRA_IS_EXTERNAL, false)
+                putExtra(MedvixPdfActivity.EXTRA_VAULT_PATH, vaultFile.absolutePath)
             }
             return@withContext OpenOutcome.LaunchInternalViewer(
                 intent = intent,
@@ -448,14 +432,15 @@ class DocumentVaultManager(
         val category = classifyDocument(resolvedMime, extFromName)
 
         return buildMedvixPdfActivityIntent().apply {
-            data = uri
+            action = Intent.ACTION_VIEW
+            setDataAndType(uri, resolvedMime)
             addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-            putExtra(EXTRA_TITLE, resolvedName)
-            putExtra(EXTRA_MIME_TYPE, resolvedMime)
-            putExtra(EXTRA_DOC_CATEGORY, category.name)
-            putExtra(EXTRA_PREVIEW_MODE, false)
-            putExtra(EXTRA_IS_EXTERNAL, true)
-            putExtra(EXTRA_EXTERNAL_URI, uri.toString())
+            putExtra(MedvixPdfActivity.EXTRA_TITLE, resolvedName)
+            putExtra(MedvixPdfActivity.EXTRA_MIME_TYPE, resolvedMime)
+            putExtra(MedvixPdfActivity.EXTRA_DOC_CATEGORY, category.name)
+            putExtra(MedvixPdfActivity.EXTRA_PREVIEW_MODE, false)
+            putExtra(MedvixPdfActivity.EXTRA_IS_EXTERNAL, true)
+            putExtra(MedvixPdfActivity.EXTRA_EXTERNAL_URI, uri.toString())
         }
     }
 
@@ -477,6 +462,42 @@ class DocumentVaultManager(
             val vaultFile = resourceRepository.getVaultResourceFile(resourceId) ?: return@withContext null
             openSeekableVaultFile(vaultFile)
         }
+
+    /**
+     * Validates that an Intent-supplied vault path resolves to the exact
+     * app-private vault file owned by [resourceId] before decryption.
+     * Call on a background thread.
+     */
+    fun resolveValidatedVaultFile(resourceId: String?, vaultPath: String?): File? {
+        if (resourceId.isNullOrBlank() || vaultPath.isNullOrBlank()) return null
+        val expectedFile = runCatching {
+            resourceRepository.getVaultResourceFile(resourceId)?.canonicalFile
+        }.getOrNull() ?: return null
+        val candidateFile = runCatching {
+            File(vaultPath).canonicalFile
+        }.getOrNull() ?: return null
+        if (!candidateFile.isFile || !candidateFile.canRead() || candidateFile.length() <= 0L) {
+            return null
+        }
+        val isAppPrivate = runCatching {
+            val roots = buildList {
+                add(context.filesDir)
+                context.getExternalFilesDirs(null)?.filterNotNull()?.let(::addAll)
+            }
+            roots.any { root ->
+                val canonicalRoot = root.canonicalFile.path
+                val prefix = if (canonicalRoot.endsWith(File.separator)) {
+                    canonicalRoot
+                } else {
+                    canonicalRoot + File.separator
+                }
+                candidateFile.path.startsWith(prefix)
+            }
+        }.getOrDefault(false)
+        if (!isAppPrivate) return null
+        if (candidateFile.path != expectedFile.path) return null
+        return candidateFile
+    }
 
     fun openSeekableVaultFile(vaultFile: File): ParcelFileDescriptor? {
         if (!vaultFile.exists() || !vaultFile.isFile) return null
@@ -719,12 +740,14 @@ class DocumentVaultManager(
         resultCode: Int,
         data: Intent?
     ): ViewerCloseOutcome {
-        val docId = data?.getStringExtra(RESULT_RESOURCE_ID)?.takeIf { it.isNotBlank() } ?: fallbackDocId
-        val lastPage = data?.getIntExtra(RESULT_LAST_PAGE_INDEX, 0) ?: 0
-        val totalPages = data?.getIntExtra(RESULT_TOTAL_PAGES, 0) ?: 0
-        val action = data?.getStringExtra(RESULT_ACTION)
-        val unlockRequested = (data?.getBooleanExtra(RESULT_UNLOCK_REQUESTED, false) == true) ||
-            action == "unlock_subscription"
+        val docId = data
+            ?.getStringExtra(MedvixPdfActivity.EXTRA_RESULT_RESOURCE_ID)
+            ?.takeIf { it.isNotBlank() }
+            ?: fallbackDocId
+        val lastPage = data?.getIntExtra(MedvixPdfActivity.EXTRA_RESULT_LAST_PAGE, 0) ?: 0
+        val totalPages = data?.getIntExtra(MedvixPdfActivity.EXTRA_RESULT_TOTAL_PAGES, 0) ?: 0
+        val action = data?.getStringExtra(MedvixPdfActivity.EXTRA_RESULT_ACTION)
+        val unlockRequested = action == MedvixPdfActivity.RESULT_ACTION_UNLOCK_PREMIUM
 
         if (!docId.isNullOrBlank() && totalPages > 0) {
             saveReadingProgress(docId, lastPage, totalPages)
@@ -764,21 +787,8 @@ class DocumentVaultManager(
     // PRIVATE HELPERS: INTENT CONSTRUCTION, FILEPROVIDER & SEEKABLE AES-CTR
     // ========================================================================
 
-    private fun buildMedvixPdfActivityIntent(): Intent {
-        val pkg = context.packageName
-        val candidateClassNames = listOf(
-            "$pkg.MedvixPdfActivity",
-            "$pkg.ui.viewer.MedvixPdfActivity",
-            "$pkg.viewer.MedvixPdfActivity"
-        )
-        for (clsName in candidateClassNames) {
-            val found = runCatching { Class.forName(clsName) }.getOrNull()
-            if (found != null) {
-                return Intent(context, found)
-            }
-        }
-        return Intent().setComponent(ComponentName(pkg, "$pkg.MedvixPdfActivity"))
-    }
+    private fun buildMedvixPdfActivityIntent(): Intent =
+        Intent(context, MedvixPdfActivity::class.java)
 
     private suspend fun buildExternalFileProviderChooser(
         resourceId: String,

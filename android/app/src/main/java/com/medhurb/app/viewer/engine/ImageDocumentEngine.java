@@ -1,6 +1,7 @@
 package com.medhurb.app.viewer.engine;
 
 import android.content.Context;
+import android.content.res.AssetFileDescriptor;
 import android.graphics.Bitmap;
 import android.graphics.BitmapFactory;
 import android.graphics.BitmapRegionDecoder;
@@ -36,6 +37,7 @@ import java.io.FileOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.lang.reflect.Method;
+import java.nio.ByteBuffer;
 import java.nio.charset.StandardCharsets;
 import java.util.Locale;
 import java.util.concurrent.CancellationException;
@@ -74,6 +76,9 @@ public final class ImageDocumentEngine implements AutoCloseable {
 
     /** Minimum dimension above which BitmapRegionDecoder tiling activates when zoomed. */
     public static final int REGION_DECODE_MIN_SOURCE_PX = 1600;
+
+    /** Safety cap for API 28-30 encrypted ImageDecoder ByteBuffer fallback. */
+    private static final int MAX_ENCRYPTED_IMAGE_BUFFER_BYTES = 32 * 1024 * 1024;
 
     private static final int EXIF_ORIENTATION_NORMAL          = 1;
     private static final int EXIF_ORIENTATION_FLIP_HORIZONTAL = 2;
@@ -884,7 +889,39 @@ public final class ImageDocumentEngine implements AutoCloseable {
         if (doc.getSourceUri() != null) {
             return ImageDecoder.createSource(appCtx.getContentResolver(), doc.getSourceUri());
         }
+        if (doc.isEncrypted()) {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                return ImageDecoder.createSource(() -> {
+                    ParcelFileDescriptor pfd = doc.openSeekableReadOnlyPfd(appCtx);
+                    long length = (pfd.getStatSize() > 0)
+                            ? pfd.getStatSize()
+                            : (doc.byteLength > 0 ? doc.byteLength : AssetFileDescriptor.UNKNOWN_LENGTH);
+                    return new AssetFileDescriptor(pfd, 0L, length);
+                });
+            }
+            return ImageDecoder.createSource(readDocumentToByteBuffer(appCtx, doc));
+        }
         throw new IOException("No valid File or Uri for ImageDecoder");
+    }
+
+    @NonNull
+    private static ByteBuffer readDocumentToByteBuffer(@NonNull Context appCtx,
+                                                       @NonNull ResolvedDocument doc) throws IOException {
+        try (InputStream in = doc.openInputStream(appCtx);
+             ByteArrayOutputStream out = new ByteArrayOutputStream()) {
+            byte[] buf = new byte[16 * 1024];
+            int total = 0;
+            int n;
+            while ((n = in.read(buf)) != -1) {
+                total += n;
+                if (total > MAX_ENCRYPTED_IMAGE_BUFFER_BYTES) {
+                    throw new IOException(
+                            "Encrypted image exceeds in-memory ImageDecoder limit: " + doc.displayName);
+                }
+                out.write(buf, 0, n);
+            }
+            return ByteBuffer.wrap(out.toByteArray());
+        }
     }
 
     // ── Lazy BitmapRegionDecoder Management ──────────────────────────────────

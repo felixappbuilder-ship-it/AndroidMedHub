@@ -139,6 +139,30 @@ public class DocumentCanvasView extends View implements NestedScrollingChild2 {
 
         /** User tapped the "Unlock Full Document" CTA on a locked preview page. */
         void onUpgradePreviewRequested(int pageIndex);
+
+        /** Continuous-mode pinch gesture began; pdfAnchor is in unrotated PDF points. */
+        void onContinuousPinchBegin(@NonNull DocumentCanvasView view,
+                                    int pageIndex,
+                                    @NonNull PointF pdfAnchor);
+
+        /** Continuous-mode incremental pinch scale event. */
+        void onContinuousPinch(@NonNull DocumentCanvasView view,
+                               int pageIndex,
+                               float scaleFactor,
+                               float focusX,
+                               float focusY);
+
+        /** Continuous-mode pinch gesture ended. */
+        void onContinuousPinchEnd(@NonNull DocumentCanvasView view,
+                                  int pageIndex);
+
+        /** Continuous-mode animated zoom request (double-tap / snap-back). */
+        void onContinuousZoomRequest(@NonNull DocumentCanvasView view,
+                                     int pageIndex,
+                                     float targetZoom,
+                                     float focusX,
+                                     float focusY,
+                                     boolean anchorToCenter);
     }
 
     // ── Document Binding State ───────────────────────────────────────────────
@@ -660,6 +684,31 @@ public class DocumentCanvasView extends View implements NestedScrollingChild2 {
         invalidate();
     }
 
+    /**
+     * Applies authoritative document-wide zoom and normalized horizontal pan
+     * in continuous mode. Vertical offset always belongs to RecyclerView.
+     */
+    public void applyContinuousViewportState(float newZoom, float normalizedPanX) {
+        if (standaloneFitPageMode) {
+            return;
+        }
+        float clampedZoom = clamp(newZoom, MIN_ZOOM_FACTOR, MAX_ZOOM_FACTOR);
+        boolean zoomChanged = Math.abs(this.zoomFactor - clampedZoom) > 0.0005f;
+
+        this.zoomFactor = clampedZoom;
+        this.pendingRestoreNormX = clamp(normalizedPanX, 0f, 1f);
+        this.pendingRestoreNormY = -1f;
+        this.panOffsetY = 0f;
+
+        if (zoomChanged) {
+            requestLayout();
+        }
+        applyPendingNormalizedScrollIfReady();
+        clampPanOffsets();
+        invalidate();
+        scheduleCrispTileUpdate();
+    }
+
     public void clearTextSelection(boolean notifyListener) {
         boolean hadSelection = activeSelection != null;
         activeSelection = null;
@@ -681,6 +730,13 @@ public class DocumentCanvasView extends View implements NestedScrollingChild2 {
      */
     public void animateZoomTo(float targetZoom, float focusX, float focusY) {
         float clampedTarget = clamp(targetZoom, MIN_ZOOM_FACTOR, MAX_ZOOM_FACTOR);
+        if (!standaloneFitPageMode) {
+            if (interactionListener != null) {
+                interactionListener.onContinuousZoomRequest(
+                        this, pageIndex, clampedTarget, focusX, focusY, false);
+            }
+            return;
+        }
         if (zoomAnimator != null) {
             zoomAnimator.cancel();
         }
@@ -803,7 +859,9 @@ public class DocumentCanvasView extends View implements NestedScrollingChild2 {
             panOffsetX = clamp(panOffsetX, viewW - contentW, 0f);
         }
 
-        if (contentH <= viewH) {
+        if (!standaloneFitPageMode) {
+            panOffsetY = 0f;
+        } else if (contentH <= viewH) {
             panOffsetY = 0f;
         } else {
             panOffsetY = clamp(panOffsetY, viewH - contentH, 0f);
@@ -868,6 +926,51 @@ public class DocumentCanvasView extends View implements NestedScrollingChild2 {
         );
         rotViewRect.offset(pageBoundsScratch.left, pageBoundsScratch.top);
         return rotViewRect;
+    }
+
+    @NonNull
+    private PointF pdfPointToRotatedViewPoint(float pdfX, float pdfY, float scale) {
+        RectF r = PdfDocumentEngine.pdfPointsToRotatedViewRect(
+                new RectF(pdfX, pdfY, pdfX, pdfY),
+                rawLogicalWidth,
+                rawLogicalHeight,
+                rotationDegrees,
+                scale
+        );
+        return new PointF(r.left, r.top);
+    }
+
+    /** Captures the unrotated PDF point beneath canvas coordinates (screenX, screenY). */
+    @NonNull
+    public PointF capturePdfAnchor(float screenX, float screenY) {
+        return screenToUnrotatedPdfPoint(screenX, screenY);
+    }
+
+    /** Returns the current canvas pixel position of an unrotated PDF point. */
+    @NonNull
+    public PointF getCanvasPointForPdfAnchor(float pdfX, float pdfY) {
+        computeContentScreenBounds(pageBoundsScratch);
+        PointF point = pdfPointToRotatedViewPoint(pdfX, pdfY, getEffectiveScale());
+        point.offset(pageBoundsScratch.left, pageBoundsScratch.top);
+        return point;
+    }
+
+    /** Computes the normalized horizontal pan [0..1] keeping (pdfX, pdfY) under focusX at targetZoom. */
+    public float getNormalizedPanXForPdfAnchor(float pdfX,
+                                               float pdfY,
+                                               float focusX,
+                                               float targetZoom) {
+        float clampedTarget = clamp(targetZoom, MIN_ZOOM_FACTOR, MAX_ZOOM_FACTOR);
+        float targetScale = Math.max(0.01f, fitScale * clampedTarget);
+        PointF anchor = pdfPointToRotatedViewPoint(pdfX, pdfY, targetScale);
+        float contentWidth = getRotatedLogicalWidth() * targetScale;
+        float maxScrollX = Math.max(0f, contentWidth - getWidth());
+        if (maxScrollX <= 0.5f) {
+            return 0f;
+        }
+        float desiredLeft = focusX - anchor.x;
+        float clampedLeft = clamp(desiredLeft, getWidth() - contentWidth, 0f);
+        return clamp(-clampedLeft / maxScrollX, 0f, 1f);
     }
 
     // ── Asynchronous Base & Crisp Tile Rendering ─────────────────────────────
@@ -1482,7 +1585,9 @@ public class DocumentCanvasView extends View implements NestedScrollingChild2 {
             isScalingOrFlinging = false;
             stopNestedScroll(ViewCompat.TYPE_TOUCH);
             scheduleCrispTileUpdate();
-            notifyViewportChanged();
+            if (standaloneFitPageMode) {
+                notifyViewportChanged();
+            }
         }
 
         return scaleHandled || gestureHandled || super.onTouchEvent(event);
@@ -1774,29 +1879,43 @@ public class DocumentCanvasView extends View implements NestedScrollingChild2 {
             scroller.abortAnimation();
             isScalingOrFlinging = true;
             removeCallbacks(debouncedTileRunnable);
-            if (!standaloneFitPageMode) {
-                startNestedScroll(ViewCompat.SCROLL_AXIS_HORIZONTAL | ViewCompat.SCROLL_AXIS_VERTICAL,
-                        ViewCompat.TYPE_TOUCH);
-            }
             ViewParent parent = getParent();
             if (parent != null) parent.requestDisallowInterceptTouchEvent(true);
+            if (!standaloneFitPageMode && interactionListener != null) {
+                PointF anchor = capturePdfAnchor(detector.getFocusX(), detector.getFocusY());
+                interactionListener.onContinuousPinchBegin(
+                        DocumentCanvasView.this, pageIndex, anchor);
+            }
             return true;
         }
 
         @Override
         public boolean onScale(@NonNull ScaleGestureDetector detector) {
-            float nextZoom = zoomFactor * detector.getScaleFactor();
-            applyZoomAroundFocalPoint(nextZoom, detector.getFocusX(), detector.getFocusY());
-            if (!standaloneFitPageMode) {
-                requestLayout();
+            if (standaloneFitPageMode) {
+                float nextZoom = zoomFactor * detector.getScaleFactor();
+                applyZoomAroundFocalPoint(nextZoom, detector.getFocusX(), detector.getFocusY());
+                notifyViewportChanged();
+                invalidate();
+                return true;
             }
-            notifyViewportChanged();
-            invalidate();
+            if (interactionListener != null) {
+                interactionListener.onContinuousPinch(
+                        DocumentCanvasView.this,
+                        pageIndex,
+                        detector.getScaleFactor(),
+                        detector.getFocusX(),
+                        detector.getFocusY()
+                );
+            }
             return true;
         }
 
         @Override
         public void onScaleEnd(@NonNull ScaleGestureDetector detector) {
+            isScalingOrFlinging = false;
+            if (!standaloneFitPageMode && interactionListener != null) {
+                interactionListener.onContinuousPinchEnd(DocumentCanvasView.this, pageIndex);
+            }
             if (zoomFactor < 1.03f) {
                 animateZoomTo(1.0f, detector.getFocusX(), detector.getFocusY());
                 ViewParent parent = getParent();
@@ -1804,7 +1923,9 @@ public class DocumentCanvasView extends View implements NestedScrollingChild2 {
                 stopNestedScroll(ViewCompat.TYPE_TOUCH);
             } else {
                 scheduleCrispTileUpdate();
-                notifyViewportChanged();
+                if (standaloneFitPageMode) {
+                    notifyViewportChanged();
+                }
             }
         }
     }
@@ -1897,6 +2018,9 @@ public class DocumentCanvasView extends View implements NestedScrollingChild2 {
                                 @NonNull MotionEvent e2,
                                 float distanceX,
                                 float distanceY) {
+            if (scaleDetector.isInProgress() || e2.getPointerCount() > 1) {
+                return true;
+            }
             // Unzoomed: parent RecyclerView owns the whole gesture.
             if (zoomFactor <= PAN_ZOOM_THRESHOLD) {
                 ViewParent parent = getParent();
