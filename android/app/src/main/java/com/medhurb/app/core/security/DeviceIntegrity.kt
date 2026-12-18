@@ -33,6 +33,34 @@ class DeviceIntegrity(
     companion object {
         private const val ID_NAMESPACE = "medvix.device.v1"
         private val MEDVIX_ID_REGEX = Regex("^dv_[0-9a-f]{32}$")
+
+        @Volatile
+        private var compatibilityInstance: DeviceIntegrity? = null
+
+        private fun instance(context: Context): DeviceIntegrity =
+            compatibilityInstance ?: synchronized(this) {
+                compatibilityInstance ?: DeviceIntegrity(
+                    context.applicationContext,
+                    AppPreferences.getInstance(context.applicationContext)
+                ).also { compatibilityInstance = it }
+            }
+
+        // Compatibility facade for SecurityManager's legacy static call sites.
+        fun initialize(context: Context): DeviceIdentity =
+            instance(context).initialize(context)
+
+        fun getDeviceId(context: Context): String =
+            instance(context).getDeviceId(context)
+
+        fun getDeviceInfo(context: Context): DeviceInfoDto =
+            instance(context).getDeviceInfo(context)
+
+        fun buildDeviceIdentity(context: Context): DeviceIdentity =
+            instance(context).buildDeviceIdentity(context)
+
+        fun clearCache(context: Context) {
+            instance(context).clearCache()
+        }
     }
 
     @Volatile
@@ -60,7 +88,7 @@ class DeviceIntegrity(
         }
     }
 
-    data class DeviceIdentityPayload(
+    data class DeviceIdentity(
         val deviceId: String,
         val deviceInfo: DeviceInfoDto
     ) {
@@ -73,10 +101,10 @@ class DeviceIntegrity(
     /**
      * Initializes and caches device identity at app startup (Application.onCreate).
      */
-    fun initialize(context: Context): DeviceIdentityPayload {
+    fun initialize(context: Context): DeviceIdentity {
         val id = getDeviceId(context)
         val info = getDeviceInfo(context)
-        return DeviceIdentityPayload(deviceId = id, deviceInfo = info)
+        return DeviceIdentity(deviceId = id, deviceInfo = info)
     }
 
     /**
@@ -129,7 +157,7 @@ class DeviceIntegrity(
     /**
      * Canonical payload for login, register, googleSignIn, and device actions.
      */
-    fun buildDeviceIdentity(context: Context): DeviceIdentityPayload {
+    fun buildDeviceIdentity(context: Context): DeviceIdentity {
         return DeviceIdentityPayload(
             deviceId = getDeviceId(context),
             deviceInfo = getDeviceInfo(context)
