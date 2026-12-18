@@ -313,8 +313,8 @@ fun BootstrapScreen(
             }
             if (container != null) {
                 // Warm local subjects catalog & cached notifications
-                runCatching { container.subjectRepository.loadCachedSubjects() }
-                runCatching { container.notificationRepository.refreshFromCache() }
+                runCatching { container.questionRepository.getAllSubjects() }
+                runCatching { container.notificationRepository.loadNotifications(force = false) }
             }
         }
 
@@ -331,7 +331,7 @@ fun BootstrapScreen(
             if (container == null) return@withContext false
 
             val hasSession = runCatching {
-                container.accountRepository.isAuthenticated()
+                container.accountRepository.checkAuth()
             }.getOrDefault(false)
 
             val isOnline = runCatching {
@@ -341,8 +341,8 @@ fun BootstrapScreen(
             if (hasSession && isOnline) {
                 // Non-blocking background sync of profile, unread badge, and FCM token
                 scope.launch(Dispatchers.IO) {
-                    runCatching { container.accountRepository.refreshSessionInBackground() }
-                    runCatching { container.notificationRepository.syncWithBackend() }
+                    runCatching { container.accountRepository.refreshSession() }
+                    runCatching { container.notificationRepository.loadNotifications(force = true) }
                     val token = NotificationHelper.getCachedFcmToken(appContext)
                     if (token.isNotBlank()) {
                         runCatching { container.notificationRepository.syncFcmToken(token) }
