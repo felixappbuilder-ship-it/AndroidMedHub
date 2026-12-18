@@ -9,6 +9,7 @@ import androidx.datastore.core.handlers.ReplaceFileCorruptionHandler
 import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.emptyPreferences
+import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.core.longPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
@@ -26,6 +27,7 @@ import kotlinx.coroutines.withContext
 import java.io.IOException
 import java.nio.ByteBuffer
 import java.security.KeyStore
+import java.util.concurrent.ConcurrentHashMap
 import javax.crypto.Cipher
 import javax.crypto.KeyGenerator
 import javax.crypto.SecretKey
@@ -96,6 +98,7 @@ class AppPreferences private constructor(context: Context) {
     private val appContext = context.applicationContext
     private val dataStore = appContext.medVixDataStore
     private val ioScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val genericCache = ConcurrentHashMap<String, Any>()
 
     // Eager in-memory snapshots so synchronous callers never block the UI thread
     @Volatile
@@ -144,6 +147,7 @@ class AppPreferences private constructor(context: Context) {
         cachedDeviceFingerprint = decryptNullable(prefs[KEY_ENC_DEVICE_FINGERPRINT])
         cachedSelectedPlanJson = prefs[KEY_SELECTED_PLAN_JSON]
         cachedCurrentTransactionId = prefs[KEY_CURRENT_TRANSACTION_ID]
+        prefs.asMap().forEach { (key, value) -> genericCache.putIfAbsent(key.name, value) }
     }
 
     // ==================== REACTIVE FLOWS ====================
@@ -163,6 +167,47 @@ class AppPreferences private constructor(context: Context) {
     val selectedPlanJsonFlow: Flow<String?> = safePrefsFlow
         .map { it[KEY_SELECTED_PLAN_JSON] }
         .distinctUntilChanged()
+
+    // ==================== GENERAL SETTINGS COMPATIBILITY API ====================
+    // Non-secret UI and lifecycle settings use typed DataStore keys and an
+    // in-memory snapshot so existing synchronous Android call sites never block.
+
+    fun getString(key: String, defaultValue: String? = null): String? =
+        genericCache[key] as? String ?: defaultValue
+
+    fun setString(key: String, value: String?) {
+        if (value == null) genericCache.remove(key) else genericCache[key] = value
+        ioScope.launch {
+            dataStore.edit { prefs ->
+                val typedKey = stringPreferencesKey(key)
+                if (value == null) prefs.remove(typedKey) else prefs[typedKey] = value
+            }
+        }
+    }
+
+    fun getBoolean(key: String, defaultValue: Boolean = false): Boolean =
+        genericCache[key] as? Boolean ?: defaultValue
+
+    fun setBoolean(key: String, value: Boolean) {
+        genericCache[key] = value
+        ioScope.launch { dataStore.edit { it[booleanPreferencesKey(key)] = value } }
+    }
+
+    fun getLong(key: String, defaultValue: Long = 0L): Long =
+        genericCache[key] as? Long ?: defaultValue
+
+    fun setLong(key: String, value: Long) {
+        genericCache[key] = value
+        ioScope.launch { dataStore.edit { it[longPreferencesKey(key)] = value } }
+    }
+
+    fun getInt(key: String, defaultValue: Int = 0): Int =
+        genericCache[key] as? Int ?: defaultValue
+
+    fun setInt(key: String, value: Int) {
+        genericCache[key] = value
+        ioScope.launch { dataStore.edit { it[intPreferencesKey(key)] = value } }
+    }
 
     // ==================== AUTH TOKENS & SESSION (auth.js) ====================
 
