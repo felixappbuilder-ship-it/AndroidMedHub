@@ -611,7 +611,7 @@ class NotificationRepository(
 
         if (!isPushEnabled() || !networkMonitor.isOnline()) return@withContext false
         val authToken = accountRepository.getAccessToken() ?: return@withContext false
-        val deviceId = deviceIntegrity.getDeviceId()
+        val deviceId = deviceIntegrity.getDeviceId(deviceIntegrity.appContext)
 
         return@withContext try {
             val res = convexClient.action(
@@ -653,7 +653,7 @@ class NotificationRepository(
         }
 
         try {
-            val deviceId = deviceIntegrity.getDeviceId()
+            val deviceId = deviceIntegrity.getDeviceId(deviceIntegrity.appContext)
 
             if (enabled) {
                 val fcmToken = appPreferences.getString(PREF_FCM_TOKEN, "").orEmpty()
