@@ -671,7 +671,7 @@ fun MedvixNavHost(
         if (uriString != null && isPastBootstrap && consumedFileKey != uriString) {
             consumedFileKey = uriString
             val authenticated = withContext(Dispatchers.IO) {
-                runCatching { container?.accountRepository?.isAuthenticated() ?: false }
+                runCatching { container?.accountRepository?.checkAuth() ?: false }
                     .getOrDefault(false)
             }
             if (authenticated) {
@@ -703,7 +703,7 @@ fun MedvixNavHost(
             consumedRouteKey = initialPendingRoute
             val target = MedvixRoute.fromPath(initialPendingRoute)
             val authenticated = withContext(Dispatchers.IO) {
-                runCatching { container?.accountRepository?.isAuthenticated() ?: false }
+                runCatching { container?.accountRepository?.checkAuth() ?: false }
                     .getOrDefault(false)
             }
 
@@ -862,7 +862,7 @@ fun MedvixNavHost(
                         scope.launch {
                             val authenticated = withContext(Dispatchers.IO) {
                                 runCatching {
-                                    container?.accountRepository?.isAuthenticated() ?: false
+                                    container?.accountRepository?.checkAuth() ?: false
                                 }.getOrDefault(false)
                             }
                             if (authenticated) {
