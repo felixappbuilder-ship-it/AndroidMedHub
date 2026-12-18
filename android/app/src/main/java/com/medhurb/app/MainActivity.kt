@@ -21,8 +21,8 @@ import androidx.compose.ui.graphics.Color
 import androidx.core.view.WindowCompat
 import androidx.lifecycle.lifecycleScope
 import com.medhurb.app.app.MedvixAppCoordinator
-import com.medhurb.app.core.navigation.AppRoutes
-import com.medhurb.app.core.navigation.IncomingTarget
+import com.medhurb.app.data.navigation.AppRoutes
+import com.medhurb.app.data.navigation.IncomingTarget
 import com.medhurb.app.system.notifications.MedVixFirebaseMessagingService
 import com.medhurb.app.ui.navigation.MedvixNavHost
 import com.medhurb.app.ui.theme.MedvixTheme

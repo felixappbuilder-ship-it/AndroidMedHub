@@ -7,7 +7,7 @@ import android.util.Log
 import androidx.core.app.NotificationManagerCompat
 import com.medhurb.app.MainActivity
 import com.medhurb.app.MedvixApplication
-import com.medhurb.app.core.event.AppEvent
+import com.medhurb.app.core.events.AppEvent
 import com.medhurb.app.data.repository.NotificationRepository
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers

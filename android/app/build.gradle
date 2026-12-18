@@ -1,6 +1,13 @@
 apply plugin: 'com.android.application'
 apply plugin: 'org.jetbrains.kotlin.android'
 apply plugin: 'org.jetbrains.kotlin.plugin.compose'
+// ADDED: required for @Serializable / Json { } / buildJsonObject / jsonPrimitive etc.
+apply plugin: 'org.jetbrains.kotlin.plugin.serialization'
+// ADDED: required for Room annotation processing (@Entity, @Dao, @Database).
+// Uses KSP because the project is on Kotlin 2.x (the Compose plugin line above confirms this).
+// NOTE: 'com.google.devtools.ksp' must also be declared in the root build.gradle classpath —
+// see the snippet after this file.
+apply plugin: 'com.google.devtools.ksp'
 
 def keystorePropertiesFile = rootProject.file("keystore.properties")
 def keystoreProperties = new Properties()
@@ -64,6 +71,12 @@ android {
     kotlinOptions {
         jvmTarget = '17'
     }
+
+    // ADDED: KSP configuration for Room schema export (required by Room 2.6+,
+    // otherwise the compiler errors with "Schema export directory is not provided").
+    ksp {
+        arg("room.schemaLocation", "$projectDir/schemas")
+    }
 }
 
 // CHANGED: removed `repositories { flatDir { dirs '../capacitor-cordova-android-plugins/src/main/libs', 'libs' } }`
@@ -98,6 +111,32 @@ dependencies {
     implementation 'androidx.lifecycle:lifecycle-runtime-compose:2.8.7'
     implementation 'androidx.lifecycle:lifecycle-viewmodel-compose:2.8.7'
     implementation 'androidx.navigation:navigation-compose:2.8.5'
+
+    // --- ADDED: Kotlinx Serialization (JSON) ---
+    // Fixes: "Unresolved reference 'serialization'" in ConvexClient.kt, DeviceIntegrity.kt,
+    // SecurityManager.kt; "Illegal annotation class 'Serializable'".
+    // Version 1.7.3 is compatible with Kotlin 2.0.x / 2.1.x and AGP 8.x.
+    implementation 'org.jetbrains.kotlinx:kotlinx-serialization-json:1.7.3'
+
+    // --- ADDED: Kotlin Coroutines ---
+    // Fixes: "Suspension functions can only be called within coroutine body" and the
+    // missing withTransaction on MedVixDatabase. Compose pulls some coroutines in
+    // transitively, but explicit usage in repositories/sync code needs this directly.
+    implementation 'org.jetbrains.kotlinx:kotlinx-coroutines-android:1.9.0'
+
+    // --- ADDED: OkHttp ---
+    // Fixes: "Unresolved reference 'okhttp3'" in ConvexClient.kt.
+    implementation 'com.squareup.okhttp3:okhttp:4.12.0'
+
+    // --- ADDED: Room (MedVixDatabase, MedVixDaos, MedVixEntities) ---
+    // Fixes: "Unresolved reference 'room'", 'Dao', 'Entity', 'Database', 'PrimaryKey',
+    // 'Index', 'Insert', 'Query', 'Transaction', 'OnConflictStrategy', 'Callback',
+    // 'withTransaction' etc.
+    // room-ktx is what provides withTransaction() used in MedVixDatabase.kt:453.
+    def room_version = "2.6.1"
+    implementation "androidx.room:room-runtime:$room_version"
+    implementation "androidx.room:room-ktx:$room_version"
+    ksp "androidx.room:room-compiler:$room_version"
 
     testImplementation "junit:junit:$junitVersion"
     androidTestImplementation "androidx.test.ext:junit:$androidxJunitVersion"

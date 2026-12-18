@@ -4,7 +4,7 @@ import android.content.Intent
 import android.net.Uri
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
-import com.medhurb.app.core.event.AppEventBus
+import com.medhurb.app.core.events.AppEventBus
 import com.medhurb.app.core.network.NetworkMonitor
 import com.medhurb.app.data.repository.ResourceRepository
 import com.medhurb.app.data.repository.ResourceRepository.DownloadProgress

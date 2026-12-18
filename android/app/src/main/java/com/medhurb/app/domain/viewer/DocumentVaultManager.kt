@@ -23,8 +23,8 @@ import android.system.ErrnoException
 import android.system.OsConstants
 import android.webkit.MimeTypeMap
 import androidx.core.content.FileProvider
-import com.medhurb.app.core.event.AppEvent
-import com.medhurb.app.core.event.AppEventBus
+import com.medhurb.app.core.events.AppEvent
+import com.medhurb.app.core.events.AppEventBus
 import com.medhurb.app.data.local.dao.AnalyticsDao
 import com.medhurb.app.data.local.dao.FileMetaDao
 import com.medhurb.app.data.local.entity.AnalyticsEntity

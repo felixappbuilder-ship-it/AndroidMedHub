@@ -8,6 +8,11 @@ buildscript {
     dependencies {
         classpath 'com.android.tools.build:gradle:8.13.0'
         classpath 'com.google.gms:google-services:4.4.4'
+
+        // ADDED: Kotlin serialization compiler plugin.
+        // Must match the Kotlin version declared in the `plugins { }` block below (2.3.0).
+        // Required for @Serializable / Json { } / buildJsonObject / jsonPrimitive etc.
+        classpath 'org.jetbrains.kotlin:kotlin-serialization:2.3.0'
     }
 }
 
@@ -15,6 +20,19 @@ buildscript {
 plugins {
     id 'org.jetbrains.kotlin.android' version '2.3.0' apply false
     id 'org.jetbrains.kotlin.plugin.compose' version '2.3.0' apply false
+
+    // ADDED: Kotlin serialization Gradle plugin (applied in :app).
+    // Version MUST equal the Kotlin version above.
+    id 'org.jetbrains.kotlin.plugin.serialization' version '2.3.0' apply false
+
+    // ADDED: KSP (Kotlin Symbol Processing) — required for Room annotation processing
+    // (@Entity, @Dao, @Database) under Kotlin 2.x. Do NOT use kapt here.
+    //
+    // ⚠️ KSP version format is "<kotlin_version>-<ksp_version>", e.g. "2.0.21-1.0.28".
+    // The KSP version suffix must be one that actually exists for Kotlin 2.3.0.
+    // Check https://github.com/google/ksp/releases and pin the matching release.
+    // The value below is a placeholder — replace "<ksp-build>" with a real one.
+    id 'com.google.devtools.ksp' version '2.3.0-<ksp-build>' apply false
 }
 
 apply from: "variables.gradle"

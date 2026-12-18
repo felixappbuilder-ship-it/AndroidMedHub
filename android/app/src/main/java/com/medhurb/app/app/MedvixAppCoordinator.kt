@@ -12,22 +12,22 @@ import android.util.Log
 import androidx.core.content.ContextCompat
 import com.android.installreferrer.api.InstallReferrerClient
 import com.android.installreferrer.api.InstallReferrerStateListener
-import com.medhurb.app.core.event.AppEvent
-import com.medhurb.app.core.event.AppEventBus
-import com.medhurb.app.core.navigation.AppRoute
-import com.medhurb.app.core.navigation.AppRoutes
-import com.medhurb.app.core.navigation.IncomingTarget
-import com.medhurb.app.core.navigation.NavPayloadStore
+import com.medhurb.app.core.events.AppEvent
+import com.medhurb.app.core.events.AppEventBus
+import com.medhurb.app.data.navigation.AppRoute
+import com.medhurb.app.data.navigation.AppRoutes
+import com.medhurb.app.data.navigation.IncomingTarget
+import com.medhurb.app.data.navigation.NavPayloadStore
 import com.medhurb.app.core.network.NetworkMonitor
 import com.medhurb.app.core.security.DeviceIntegrity
-import com.medhurb.app.core.security.MonotonicClock
-import com.medhurb.app.data.local.StorageLayout
-import com.medhurb.app.data.local.db.MedVixDatabase
+import com.medhurb.app.core.time.MonotonicClock
+import com.medhurb.app.data.local.storage.StorageLayout
+import com.medhurb.app.data.local.MedVixDatabase
 import com.medhurb.app.data.local.prefs.AppPreferences
 import com.medhurb.app.data.repository.AccountRepository
 import com.medhurb.app.data.repository.BillingRepository
 import com.medhurb.app.data.repository.NotificationRepository
-import com.medhurb.app.data.repository.AccountRepository
+import com.medhurb.app.data.repository.ReferralRepository
 import com.medhurb.app.data.sync.SyncManager
 import com.medhurb.app.system.review.PlayReviewManager
 import com.medhurb.app.system.update.PlayUpdateManager
@@ -65,7 +65,7 @@ import kotlin.coroutines.resume
  *  - Batch 1: [DeviceIntegrity], [MonotonicClock], [NetworkMonitor], [AppEventBus]
  *  - Batch 2: [MedVixDatabase], [StorageLayout], [AppPreferences], [SyncManager]
  *  - Batch 3: [AccountRepository], [BillingRepository]
- *  - Batch 4: [AccountRepository]
+ *  - Batch 4: [ReferralRepository]
  *  - File 1:  [AppRoutes] & [AppRoute]
  *  - File 2:  [PlayUpdateManager]
  *  - File 3:  [PlayReviewManager]
@@ -83,7 +83,7 @@ class MedvixAppCoordinator(
     private val appEventBus: AppEventBus,
     private val accountRepository: AccountRepository,
     private val billingRepository: BillingRepository,
-    private val AccountRepository: AccountRepository,
+    private val referralRepository: ReferralRepository,
     private val syncManager: SyncManager,
     val notificationRepository: NotificationRepository,
     val playUpdateManager: PlayUpdateManager,
@@ -147,6 +147,7 @@ class MedvixAppCoordinator(
         val referralCodeBadge: String? = null,
         val showNotificationRationale: Boolean = false,
         val initialRoute: AppRoute? = null,
+        val timeWarningMessage: String? = null,
         val fatalBootstrapError: String? = null
     )
 
@@ -197,6 +198,8 @@ class MedvixAppCoordinator(
     private val earlyDeepLinkQueue = ConcurrentLinkedQueue<String>()
     private val bootstrapStarted = AtomicBoolean(false)
     private val tamperListenerInstalled = AtomicBoolean(false)
+    private val networkTimeObserverInstalled = AtomicBoolean(false)
+    private val handlingTimeTamper = AtomicBoolean(false)
 
     private var deviceWarmDeferred: Deferred<DeviceIntegrity.DeviceIdentity?>? = null
     private var notificationRationaleDeferred: CompletableDeferred<Boolean>? = null
@@ -204,6 +207,7 @@ class MedvixAppCoordinator(
 
     init {
         installTimeTamperListener()
+        installNetworkTimeSyncObserver()
     }
 
     // ========================================================================
@@ -237,11 +241,35 @@ class MedvixAppCoordinator(
         appPreferences.getLong(KEY_FIRST_LAUNCH, 0L) == 0L
 
     fun markLaunched() {
-        appPreferences.setLong(KEY_FIRST_LAUNCH, System.currentTimeMillis())
+        appPreferences.setLong(KEY_FIRST_LAUNCH, monotonicClock.nowMs())
     }
 
     // ========================================================================
-    // 3. INBOUND INTENT, DEEP LINK & FILE CAPTURE (`MainActivity` hook)
+    // 3. FOREGROUND / BACKGROUND LIFECYCLE HOOKS (`MainActivity` hook)
+    // ========================================================================
+
+    fun onAppForeground() {
+        monotonicClock.startMonitoring()
+        val localResult = monotonicClock.detectDrift(emitEvent = true)
+        applyClockResultState(localResult)
+
+        if (networkMonitor.isOnline.value) {
+            scope.launch(Dispatchers.IO) {
+                val synced = monotonicClock.syncServerTime(force = false)
+                applyClockResultState(synced)
+                if (synced.status == MonotonicClock.DriftStatus.OK) {
+                    handlingTimeTamper.set(false)
+                }
+            }
+        }
+    }
+
+    fun onAppBackground() {
+        monotonicClock.recordWatermark()
+    }
+
+    // ========================================================================
+    // 4. INBOUND INTENT, DEEP LINK & FILE CAPTURE (`MainActivity` hook)
     // ========================================================================
 
     /**
@@ -321,7 +349,7 @@ class MedvixAppCoordinator(
             is IncomingTarget.Screen -> {
                 target.extractedReferralCode?.let { code ->
                     if (!appAuthenticated) {
-                        accountRepository.savePendingReferralCode(code)
+                        referralRepository.savePendingReferralCode(code)
                     }
                 }
                 _commands.tryEmit(CoordinatorCommand.Navigate(target.route))
@@ -337,14 +365,9 @@ class MedvixAppCoordinator(
     }
 
     // ========================================================================
-    // 4. PLAY INSTALL REFERRER DEFERRED DEEP LINK (`app.js#capturePendingDeepLink`)
+    // 5. PLAY INSTALL REFERRER DEFERRED DEEP LINK (`app.js#capturePendingDeepLink`)
     // ========================================================================
 
-    /**
-     * Polls Google Play Install Referrer on first launch only with exponential
-     * backoff (`200ms -> 1500ms`, `6000ms` timeout). Extracts both referral
-     * codes (`ref=`) and deferred deep-link routes (`route=` / `deep_link=`).
-     */
     suspend fun capturePendingDeepLink(): String? = withContext(Dispatchers.IO) {
         val start = SystemClock.elapsedRealtime()
         var delayMs = 200L
@@ -353,7 +376,7 @@ class MedvixAppCoordinator(
             val result = queryInstallReferrerOnce()
             if (result.checked) {
                 if (!result.referralCode.isNullOrBlank()) {
-                    accountRepository.savePendingReferralCode(result.referralCode)
+                    referralRepository.savePendingReferralCode(result.referralCode)
                 }
                 return@withContext result.deferredRouteUrl
             }
@@ -438,10 +461,16 @@ class MedvixAppCoordinator(
     }
 
     // ========================================================================
-    // 5. COLD-START ROUTE RESOLUTION (`app.js#resolveInitialRoute`)
+    // 6. COLD-START ROUTE RESOLUTION (`app.js#resolveInitialRoute`)
     // ========================================================================
 
     fun resolveInitialRoute(referralCode: String?): AppRoute {
+        // Hard block if monotonic clock detected tampering during startup
+        if (monotonicClock.isBlocked.value) {
+            Log.w(TAG, "[App] Clock tampered -> forcing Login(error=time_tamper)")
+            return AppRoute.Login(error = "time_tamper")
+        }
+
         // 1. Cold-start notification tap overrides default landing
         val notifTap = pendingNotificationRoute
         pendingNotificationRoute = null
@@ -490,19 +519,9 @@ class MedvixAppCoordinator(
     }
 
     // ========================================================================
-    // 6. MAIN BOOTSTRAP SEQUENCE (`app.js#bootstrap`)
+    // 7. MAIN BOOTSTRAP SEQUENCE (`app.js#bootstrap`)
     // ========================================================================
 
-    /**
-     * Runs the complete cold-start sequence once per process:
-     *  - Warm device identity & lock portrait orientation
-     *  - Local initialization (`5 -> 15 -> 30 -> 50 -> 70`)
-     *  - First-launch deferred referrer race (`400ms`)
-     *  - Initial [AppRoute] resolution
-     *  - Milestone `85` + Android 13+ `POST_NOTIFICATIONS` rationale pause
-     *  - Milestones `95 -> 100` + `MIN_BOOTSTRAP_MS` (`8000ms`) guarantee
-     *  - Splash teardown, orientation release, and deferred background work
-     */
     fun startBootstrap(activityProvider: () -> Activity?) {
         if (!bootstrapStarted.compareAndSet(false, true)) return
 
@@ -523,18 +542,27 @@ class MedvixAppCoordinator(
                     initializeAppLocal()
                 } ?: false
 
+                val clockBlocked = monotonicClock.isBlocked.value
                 val hasToken = !accountRepository.getAccessToken().isNullOrBlank()
-                appAuthenticated = accountRepository.isAuthenticated() || hasToken
+                appAuthenticated = if (clockBlocked) {
+                    false
+                } else {
+                    accountRepository.isAuthenticated() || hasToken
+                }
                 appInitialized = true
+
+                if (clockBlocked) {
+                    clearSessionForTimeTamper()
+                }
 
                 // Detect any referral code from inbound deep link or stored pending code
                 val refFromUrl = pendingAppUrl?.let { url ->
                     val q = AppRoutes.extractQuery(url)
                     (q["ref"] ?: q["referral"])?.takeIf { it.isNotBlank() }
                 }
-                val activeReferral = refFromUrl ?: accountRepository.getStoredReferralCode()
+                val activeReferral = refFromUrl ?: referralRepository.getPendingReferralCode()
                 if (!activeReferral.isNullOrBlank()) {
-                    appPreferences.setStoredReferralCode(activeReferral)
+                    referralRepository.savePendingReferralCode(activeReferral)
                     _bootstrapState.update { it.copy(referralCodeBadge = activeReferral) }
                 }
 
@@ -555,7 +583,9 @@ class MedvixAppCoordinator(
                 // Resolve starting destination and publish to Compose NavHost
                 val resolvedStartRoute = resolveInitialRoute(activeReferral)
                 _bootstrapState.update { it.copy(initialRoute = resolvedStartRoute) }
-                drainEarlyQueue()
+                if (!clockBlocked) {
+                    drainEarlyQueue()
+                }
 
                 // Milestone 85: Wiring up notifications + Android 13+ permission gate
                 paceIfSplashVisible(1_000L)
@@ -567,7 +597,11 @@ class MedvixAppCoordinator(
                 // If deferred deep link arrives after the 400ms cold race, dispatch dynamically
                 launch {
                     val lateUrl = deferredDeepLinkJob.await()
-                    if (!lateUrl.isNullOrBlank() && pendingAppUrl.isNullOrBlank() && appInitialized) {
+                    if (!lateUrl.isNullOrBlank() &&
+                        pendingAppUrl.isNullOrBlank() &&
+                        appInitialized &&
+                        !monotonicClock.isBlocked.value
+                    ) {
                         Log.i(TAG, "[DeepLink] Deferred route arrived late -> dispatching: $lateUrl")
                         dispatchDeepLink(lateUrl)
                     }
@@ -619,7 +653,7 @@ class MedvixAppCoordinator(
     }
 
     // ========================================================================
-    // 7. LOCAL & NETWORK INITIALIZATION (`initializeAppLocal`, `initializeNetworkPhase`)
+    // 8. LOCAL & NETWORK INITIALIZATION (`initializeAppLocal`, `initializeNetworkPhase`)
     // ========================================================================
 
     suspend fun initializeApp() {
@@ -641,7 +675,7 @@ class MedvixAppCoordinator(
                     (q["ref"] ?: q["referral"])?.takeIf { it.isNotBlank() }
                 }
                 if (!urlCode.isNullOrBlank()) {
-                    appPreferences.setStoredReferralCode(urlCode)
+                    referralRepository.savePendingReferralCode(urlCode)
                     Log.i(TAG, "[App] Referral code detected: $urlCode")
                 }
             }
@@ -652,8 +686,10 @@ class MedvixAppCoordinator(
             updateProgress(30)
             paceIfSplashVisible(1_100L)
 
-            if (!monotonicClock.verifyTime()) {
-                Log.w(TAG, "[App] Time verification failed — aborting local init")
+            val timeCheck = monotonicClock.detectDrift(emitEvent = true)
+            applyClockResultState(timeCheck)
+            if (timeCheck.isUsageBlocked) {
+                Log.w(TAG, "[App] Time verification blocked — aborting local init: ${timeCheck.message}")
                 return false
             }
             updateProgress(50)
@@ -678,32 +714,49 @@ class MedvixAppCoordinator(
     }
 
     suspend fun initializeNetworkPhase() = withContext(Dispatchers.IO) {
-        val token = accountRepository.getAccessToken()
-        if (token.isNullOrBlank() || !networkMonitor.isOnline()) {
-            Log.i(TAG, "[App] Offline or no token – skipping network init")
+        if (!networkMonitor.isOnline.value) {
+            Log.i(TAG, "[App] Offline – skipping network init")
             return@withContext
         }
 
+        // 1. Anchor monotonic clock to authoritative server time even when logged out
+        val syncedTime = withTimeoutOrNull(5_000L) {
+            monotonicClock.syncServerTime(force = false)
+        }
+        if (syncedTime != null) {
+            applyClockResultState(syncedTime)
+            if (syncedTime.status == MonotonicClock.DriftStatus.OK) {
+                handlingTimeTamper.set(false)
+            } else if (syncedTime.isUsageBlocked) {
+                Log.w(TAG, "[App] Server time sync detected tamper: ${syncedTime.message}")
+                handleTimeTamper(syncedTime.message)
+                return@withContext
+            }
+        }
+
+        // 2. Validate pending referral code when user is NOT yet authenticated
+        val token = accountRepository.getAccessToken()
+        if (token.isNullOrBlank()) {
+            val pendingRef = referralRepository.getPendingReferralCode()
+            if (!pendingRef.isNullOrBlank()) {
+                runCatching {
+                    val valid = referralRepository.validateReferralCode(pendingRef)
+                    if (!valid) {
+                        Log.w(TAG, "[App] Referral invalid, clearing")
+                        referralRepository.clearPendingReferralCode()
+                    }
+                }
+            }
+            Log.i(TAG, "[App] No auth token – skipping authenticated sync")
+            return@withContext
+        }
+
+        // 3. Authenticated notifications, session refresh & sync
         runCatching {
             notificationRepository.init()
             notificationRepository.drainReadQueue()
         }.onFailure { e ->
             Log.w(TAG, "[App] notificationRepository.init failed: ${e.message}")
-        }
-
-        // Validate referral code if user is not yet authenticated
-        if (accountRepository.getAccessToken().isNullOrBlank()) {
-            val pendingRef = accountRepository.getStoredReferralCode()
-            if (!pendingRef.isNullOrBlank()) {
-                runCatching {
-val validation = accountRepository.validateReferralCode(pendingRef)
-
-if (!validation.valid) {
-    Log.w(TAG, "[App] Referral invalid, clearing")
-    accountRepository.clearStoredReferralCode()
-}
-                }
-            }
         }
 
         val validToken = try {
@@ -737,7 +790,7 @@ if (!validation.valid) {
     }
 
     // ========================================================================
-    // 8. POST-SPLASH DEFERRED WORK (`app.js#scheduleDeferredWork`)
+    // 9. POST-SPLASH DEFERRED WORK (`app.js#scheduleDeferredWork`)
     // ========================================================================
 
     private fun scheduleDeferredWork(activityProvider: () -> Activity?) {
@@ -758,7 +811,7 @@ if (!validation.valid) {
             }
         }
 
-        // 3. Background session refresh + full data sync
+        // 3. Background server-time anchor + referral check + session refresh + full sync
         scope.launch(Dispatchers.IO) {
             initializeNetworkPhase()
         }
@@ -776,7 +829,7 @@ if (!validation.valid) {
     }
 
     // ========================================================================
-    // 9. NOTIFICATION PERMISSION GATE (`app.js#maybePromptNotificationPermission`)
+    // 10. NOTIFICATION PERMISSION GATE (`app.js#maybePromptNotificationPermission`)
     // ========================================================================
 
     private suspend fun maybePromptNotificationPermission() {
@@ -802,32 +855,24 @@ if (!validation.valid) {
         Log.i(TAG, "[Bootstrap] Notification rationale dismissed")
     }
 
-    /**
-     * Called when user taps "Enable notifications" on Compose [BootstrapScreen].
-     * Launches the Android 13+ system dialog and immediately resumes bootstrap.
-     */
     fun onNotificationRationaleAccepted() {
         _bootstrapState.update { it.copy(showNotificationRationale = false) }
         _commands.tryEmit(CoordinatorCommand.RequestNotificationPermission)
         notificationRationaleDeferred?.complete(true)
     }
 
-    /**
-     * Called when user taps "Not now" or closes the rationale sheet.
-     */
     fun onNotificationRationaleDeferred() {
         _bootstrapState.update { it.copy(showNotificationRationale = false) }
         notificationRationaleDeferred?.complete(false)
     }
 
     // ========================================================================
-    // 10. PROGRESS & TASK STATE UPDATES (`app.js#updateProgress`)
+    // 11. PROGRESS & TASK STATE UPDATES (`app.js#updateProgress`)
     // ========================================================================
 
     fun updateProgress(percent: Int) {
         val clamped = percent.coerceIn(0, 100)
         _bootstrapState.update { current ->
-            // Monotonic guarantee: never move backwards
             if (clamped <= current.progressPercent) return@update current
 
             current.copy(
@@ -856,7 +901,7 @@ if (!validation.valid) {
     }
 
     // ========================================================================
-    // 11. STORAGE MANAGEMENT (`initStorageLayout`, `migrateStorageRoots`, `deleteAllLocalData`)
+    // 12. STORAGE MANAGEMENT (`initStorageLayout`, `migrateStorageRoots`, `deleteAllLocalData`)
     // ========================================================================
 
     fun initStorageLayout(): Boolean {
@@ -888,11 +933,6 @@ if (!validation.valid) {
         return ok
     }
 
-    /**
-     * Migrates all downloaded vault files between internal and removable
-     * app-specific storage roots. Updates preferred root ONLY if `failed == 0`
-     * (`app.js#migrateStorageRoots` parity).
-     */
     suspend fun migrateStorageRoots(): StorageMigrationResult = withContext(Dispatchers.IO) {
         val from = storageLayout.getStorageRootType()
         val roots = storageLayout.getAvailableRoots()
@@ -953,10 +993,6 @@ if (!validation.valid) {
         }
     }
 
-    /**
-     * One-time cleanup of orphaned Capacitor WebView IndexedDB/LocalStorage
-     * artifacts when upgrading an existing `com.medhurb.app` install from Play Store.
-     */
     private fun cleanupLegacyWebViewStorageOnce() {
         if (appPreferences.getString(KEY_STORAGE_MIGRATED, null) != null) return
 
@@ -970,7 +1006,7 @@ if (!validation.valid) {
             }
         }
 
-        appPreferences.setString(KEY_STORAGE_MIGRATED, "native-clean:${System.currentTimeMillis()}")
+        appPreferences.setString(KEY_STORAGE_MIGRATED, "native-clean:${monotonicClock.nowMs()}")
     }
 
     suspend fun deleteAllLocalData(): Boolean = withContext(Dispatchers.IO) {
@@ -983,39 +1019,106 @@ if (!validation.valid) {
     }
 
     // ========================================================================
-    // 12. TIME TAMPER LOCKDOWN (`app.js` `time-tamper-detected` listener)
+    // 13. TIME TAMPER LOCKDOWN & RECONNECT TIME SYNC
     // ========================================================================
 
     private fun installTimeTamperListener() {
         if (!tamperListenerInstalled.compareAndSet(false, true)) return
 
+        // Direct MonotonicClock stream: warn on WARNING (3 min), lock on TAMPERED (10 min / rollback)
+        scope.launch {
+            monotonicClock.tamperEvents.collect { event ->
+                when (event.status) {
+                    MonotonicClock.DriftStatus.WARNING -> {
+                        Log.w(TAG, "[App] Clock drift warning: ${event.reason}")
+                        _bootstrapState.update { it.copy(timeWarningMessage = event.reason) }
+                        if (!_bootstrapState.value.isSplashVisible) {
+                            _commands.tryEmit(
+                                CoordinatorCommand.ShowToast(
+                                    "Device clock mismatch. Please turn on automatic date & time."
+                                )
+                            )
+                        }
+                    }
+
+                    MonotonicClock.DriftStatus.TAMPERED -> {
+                        handleTimeTamper(event.reason)
+                    }
+
+                    MonotonicClock.DriftStatus.OK,
+                    MonotonicClock.DriftStatus.UNANCHORED -> Unit
+                }
+            }
+        }
+
+        // Preserve AppEventBus listener for external/container-emitted tamper signals
         scope.launch {
             appEventBus.events.collect { event ->
                 if (event is AppEvent.TimeTamperDetected) {
-                    Log.w(TAG, "[App] Time tamper detected – logging out and locking session")
-                    appAuthenticated = false
-                    accountRepository.clearUser()
-                    notificationRepository.clearOnLogout()
-                    NavPayloadStore.clear()
-                    _commands.tryEmit(
-                        CoordinatorCommand.Navigate(
-                            route = AppRoute.Login(error = "time_tamper"),
-                            clearBackStack = true
-                        )
-                    )
+                    handleTimeTamper("AppEvent.TimeTamperDetected")
                 }
             }
         }
     }
 
+    private fun installNetworkTimeSyncObserver() {
+        if (!networkTimeObserverInstalled.compareAndSet(false, true)) return
+
+        scope.launch(Dispatchers.IO) {
+            networkMonitor.reconnectEvents.collect {
+                val synced = monotonicClock.syncServerTime(force = false)
+                applyClockResultState(synced)
+                when (synced.status) {
+                    MonotonicClock.DriftStatus.OK -> handlingTimeTamper.set(false)
+                    MonotonicClock.DriftStatus.TAMPERED -> handleTimeTamper(synced.message)
+                    MonotonicClock.DriftStatus.WARNING,
+                    MonotonicClock.DriftStatus.UNANCHORED -> Unit
+                }
+            }
+        }
+    }
+
+    private fun applyClockResultState(result: MonotonicClock.TimeVerificationResult) {
+        when (result.status) {
+            MonotonicClock.DriftStatus.OK -> {
+                _bootstrapState.update { it.copy(timeWarningMessage = null) }
+            }
+            MonotonicClock.DriftStatus.WARNING,
+            MonotonicClock.DriftStatus.TAMPERED -> {
+                _bootstrapState.update { it.copy(timeWarningMessage = result.message) }
+            }
+            MonotonicClock.DriftStatus.UNANCHORED -> Unit
+        }
+    }
+
+    private fun clearSessionForTimeTamper() {
+        appAuthenticated = false
+        accountRepository.clearUser()
+        notificationRepository.clearOnLogout()
+        referralRepository.clearCachedDashboards()
+        NavPayloadStore.clear()
+    }
+
+    private fun handleTimeTamper(reason: String) {
+        if (!handlingTimeTamper.compareAndSet(false, true)) return
+        Log.w(TAG, "[App] Time tamper detected ($reason) – logging out and locking session")
+        clearSessionForTimeTamper()
+        _bootstrapState.update { it.copy(timeWarningMessage = reason) }
+
+        if (!_bootstrapState.value.isSplashVisible) {
+            _commands.tryEmit(
+                CoordinatorCommand.Navigate(
+                    route = AppRoute.Login(error = "time_tamper"),
+                    clearBackStack = true
+                )
+            )
+        }
+    }
+
     // ========================================================================
-    // 13. SMART HARDWARE BACK BUTTON AT ROOT (`app.js#installSmartBackButton`)
+    // 14. SMART HARDWARE BACK BUTTON AT ROOT (`app.js#installSmartBackButton`)
     // ========================================================================
 
-    /**
-     * Called by Compose `BackHandler` when at the root destination (back stack
-     * depth == 1). Enforces two presses within [BACK_DOUBLE_PRESS_WINDOW_MS].
-     */
     fun onRootBackPressed() {
         val now = SystemClock.elapsedRealtime()
         val elapsed = now - lastRootBackPressElapsedMs
