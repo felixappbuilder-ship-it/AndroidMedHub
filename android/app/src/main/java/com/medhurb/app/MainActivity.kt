@@ -132,19 +132,7 @@ class MainActivity : ComponentActivity() {
                     modifier = Modifier.fillMaxSize(),
                     color = if (darkTheme) Color(0xFF0B1120) else Color(0xFFF8FAFC)
                 ) {
-                    MedvixNavHost(
-                        container = container,
-                        bootstrapState = bootstrapState,
-                        updateBannerState = bannerState,
-                        onApplyFlexibleUpdate = {
-                            lifecycleScope.launch {
-                                container.playUpdateManager.applyDownloadedUpdate()
-                            }
-                        },
-                        onDismissFlexibleUpdate = {
-                            container.playUpdateManager.dismissFlexibleBanner()
-                        }
-                    )
+                    MedvixNavHost()
                 }
             }
         }
