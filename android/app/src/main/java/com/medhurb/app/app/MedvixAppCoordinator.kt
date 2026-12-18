@@ -12,8 +12,8 @@ import android.util.Log
 import androidx.core.content.ContextCompat
 import com.android.installreferrer.api.InstallReferrerClient
 import com.android.installreferrer.api.InstallReferrerStateListener
-import com.medhurb.app.core.event.AppEvent
-import com.medhurb.app.core.event.AppEventBus
+import com.medhurb.app.core.events.AppEvent
+import com.medhurb.app.core.events.AppEventBus
 import com.medhurb.app.core.navigation.AppRoute
 import com.medhurb.app.core.navigation.AppRoutes
 import com.medhurb.app.core.navigation.IncomingTarget
@@ -21,8 +21,8 @@ import com.medhurb.app.core.navigation.NavPayloadStore
 import com.medhurb.app.core.network.NetworkMonitor
 import com.medhurb.app.core.security.DeviceIntegrity
 import com.medhurb.app.core.security.MonotonicClock
-import com.medhurb.app.data.local.StorageLayout
-import com.medhurb.app.data.local.db.MedVixDatabase
+import com.medhurb.app.data.local.storage.StorageLayout
+import com.medhurb.app.data.local.MedVixDatabase
 import com.medhurb.app.data.local.prefs.AppPreferences
 import com.medhurb.app.data.repository.AccountRepository
 import com.medhurb.app.data.repository.BillingRepository
