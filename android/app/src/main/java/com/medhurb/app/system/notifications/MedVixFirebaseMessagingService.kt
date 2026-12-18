@@ -6,7 +6,7 @@ import android.util.Log
 import com.google.firebase.messaging.FirebaseMessagingService
 import com.google.firebase.messaging.RemoteMessage
 import com.medhurb.app.MedvixApplication
-import com.medhurb.app.core.event.AppEvent
+import com.medhurb.app.core.events.AppEvent
 import com.medhurb.app.data.repository.NotificationRepository
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
