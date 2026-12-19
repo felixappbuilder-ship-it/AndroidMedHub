@@ -1,60 +1,54 @@
-apply plugin: 'com.android.application'
-apply plugin: 'org.jetbrains.kotlin.android'
-apply plugin: 'org.jetbrains.kotlin.plugin.compose'
-// ADDED: required for @Serializable / Json { } / buildJsonObject / jsonPrimitive etc.
-apply plugin: 'org.jetbrains.kotlin.plugin.serialization'
-// ADDED: required for Room annotation processing (@Entity, @Dao, @Database).
-// Uses KSP because the project is on Kotlin 2.x (the Compose plugin line above confirms this).
-// NOTE: 'com.google.devtools.ksp' must also be declared in the root build.gradle classpath —
-// see the snippet after this file.
-apply plugin: 'com.google.devtools.ksp'
+// App module build file — MedVix production configuration
+plugins {
+    id 'com.android.application'
+    id 'org.jetbrains.kotlin.android'
+    id 'org.jetbrains.kotlin.plugin.compose'
+    id 'org.jetbrains.kotlin.plugin.serialization'
+    id 'com.google.devtools.ksp'
+}
 
 def keystorePropertiesFile = rootProject.file("keystore.properties")
 def keystoreProperties = new Properties()
 if (keystorePropertiesFile.exists()) {
-    keystoreProperties.load(new FileInputStream(keystorePropertiesFile))
+    keystorePropertiesFile.withInputStream { stream ->
+        keystoreProperties.load(stream)
+    }
 }
 
 android {
     namespace = "com.medhurb.app"
     compileSdk = rootProject.ext.compileSdkVersion
-    defaultConfig {
-        applicationId "com.medhurb.app"
-        minSdkVersion rootProject.ext.minSdkVersion
-        targetSdkVersion rootProject.ext.targetSdkVersion
-        versionCode 15
-        versionName "1.1.4"
-        testInstrumentationRunner "androidx.test.runner.AndroidJUnitRunner"
-        aaptOptions {
-            ignoreAssetsPattern = '!.svn:!.git:!.ds_store:!*.scc:.*:!CVS:!thumbs.db:!picasa.ini:!*~'
-        }
 
-        // Convex backend base URL — referenced by BuildConfig.CONVEX_URL in MedvixApplication.kt.
-        // MUST be set to the actual deployment URL before a release build.
+    defaultConfig {
+        applicationId = "com.medhurb.app"
+        minSdk = rootProject.ext.minSdkVersion
+        targetSdk = rootProject.ext.targetSdkVersion
+        versionCode = 15
+        versionName = "1.1.4"
+        testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
+
         buildConfigField "String", "CONVEX_URL", '"https://grateful-quail-110.convex.cloud"'
     }
 
     signingConfigs {
         release {
-            storeFile file(keystoreProperties['keystorePath'] ?: "dummy")
-            storePassword keystoreProperties['keystorePassword'] ?: ""
-            keyAlias keystoreProperties['keyAlias'] ?: ""
-            keyPassword keystoreProperties['keyPassword'] ?: ""
+            def keystorePath = keystoreProperties.getProperty('keystorePath')?.trim()
+            if (keystorePath) {
+                storeFile file(keystorePath)
+                storePassword keystoreProperties.getProperty('keystorePassword')
+                keyAlias keystoreProperties.getProperty('keyAlias')
+                keyPassword keystoreProperties.getProperty('keyPassword')
+            }
         }
     }
 
     buildTypes {
         release {
-            // R8 shrinking, obfuscation, optimisation
-            minifyEnabled true
-
-            // Google's recommended default (includes -dontoptimize removal).
+            minifyEnabled = true
+            // Enable after verifying R8 rules keep reflection/serialization classes intact
+            // shrinkResources = true
             proguardFiles getDefaultProguardFile('proguard-android-optimize.txt'), 'proguard-rules.pro'
-
-            // OPTIONAL — enable only after code minification is tested and stable.
-            // shrinkResources true
-
-            signingConfig signingConfigs.release
+            signingConfig = signingConfigs.release
         }
     }
 
@@ -68,34 +62,36 @@ android {
         targetCompatibility = JavaVersion.VERSION_17
     }
 
-    kotlinOptions {
-        jvmTarget = '17'
+    androidResources {
+        ignoreAssetsPattern = '!.svn:!.git:!.ds_store:!*.scc:.*:!CVS:!thumbs.db:!picasa.ini:!*~'
     }
 
-    // ADDED: KSP configuration for Room schema export (required by Room 2.6+,
-    // otherwise the compiler errors with "Schema export directory is not provided").
-    ksp {
-        arg("room.schemaLocation", "$projectDir/schemas")
+    packaging {
+        resources {
+            excludes.add('/META-INF/{AL2.0,LGPL2.1}')
+        }
     }
 }
 
-// CHANGED: removed `repositories { flatDir { dirs '../capacitor-cordova-android-plugins/src/main/libs', 'libs' } }`
-// FlatDir repositories are not allowed under RepositoriesMode.FAIL_ON_PROJECT_REPOS,
-// which settings.gradle now sets. All dependencies resolve from google() + mavenCentral().
+kotlin {
+    compilerOptions {
+        jvmTarget.set(org.jetbrains.kotlin.gradle.dsl.JvmTarget.JVM_17)
+    }
+}
+
+ksp {
+    arg("room.schemaLocation", "$projectDir/schemas")
+}
 
 dependencies {
     implementation fileTree(include: ['*.jar'], dir: 'libs')
+
     implementation "androidx.appcompat:appcompat:$androidxAppCompatVersion"
     implementation "androidx.coordinatorlayout:coordinatorlayout:$androidxCoordinatorLayoutVersion"
     implementation "androidx.core:core-splashscreen:$coreSplashScreenVersion"
-
-    // RecyclerView (PdfPageAdapter & MedvixPdfActivity)
     implementation "androidx.recyclerview:recyclerview:1.3.2"
 
-    // androidx.core — REQUIRED EXPLICITLY
-    implementation "androidx.core:core:1.13.0"
-
-    // --- Jetpack Compose (Kotlin 2.x: compiler comes from the Kotlin Compose plugin) ---
+    // Jetpack Compose
     def composeBom = platform('androidx.compose:compose-bom:2024.12.01')
     implementation composeBom
     implementation 'androidx.compose.ui:ui'
@@ -112,79 +108,48 @@ dependencies {
     implementation 'androidx.lifecycle:lifecycle-viewmodel-compose:2.8.7'
     implementation 'androidx.navigation:navigation-compose:2.8.5'
 
-    // --- ADDED: Kotlinx Serialization (JSON) ---
-    // Fixes: "Unresolved reference 'serialization'" in ConvexClient.kt, DeviceIntegrity.kt,
-    // SecurityManager.kt; "Illegal annotation class 'Serializable'".
-    // Version 1.7.3 is compatible with Kotlin 2.0.x / 2.1.x and AGP 8.x.
-    implementation 'org.jetbrains.kotlinx:kotlinx-serialization-json:1.7.3'
+    // Kotlinx Serialization (1.10.0 matches Kotlin 2.3.0)
+    implementation 'org.jetbrains.kotlinx:kotlinx-serialization-json:1.10.0'
 
-    // --- ADDED: Kotlin Coroutines ---
-    // Fixes: "Suspension functions can only be called within coroutine body" and the
-    // missing withTransaction on MedVixDatabase. Compose pulls some coroutines in
-    // transitively, but explicit usage in repositories/sync code needs this directly.
+    // Kotlin Coroutines
     implementation 'org.jetbrains.kotlinx:kotlinx-coroutines-android:1.9.0'
 
-    // --- ADDED: OkHttp ---
-    // Fixes: "Unresolved reference 'okhttp3'" in ConvexClient.kt.
+    // OkHttp
     implementation 'com.squareup.okhttp3:okhttp:4.12.0'
 
-    // --- ADDED: Room (MedVixDatabase, MedVixDaos, MedVixEntities) ---
-    // Fixes: "Unresolved reference 'room'", 'Dao', 'Entity', 'Database', 'PrimaryKey',
-    // 'Index', 'Insert', 'Query', 'Transaction', 'OnConflictStrategy', 'Callback',
-    // 'withTransaction' etc.
-    // room-ktx is what provides withTransaction() used in MedVixDatabase.kt:453.
+    // Room
     def room_version = "2.8.4"
     implementation "androidx.room:room-runtime:$room_version"
     implementation "androidx.room:room-ktx:$room_version"
     ksp "androidx.room:room-compiler:$room_version"
 
-    // --- ADDED: Credential Manager (Google Sign-In / passkeys) ---
-    // Fixes LoginScreen.kt:491-567 — CredentialManager, GetGoogleIdOption,
-    // GetCredentialRequest, GoogleIdTokenCredential, CustomCredential,
-    // GetCredentialCancellationException.
-    //
-    // All three artifacts are required:
-    //   - credentials:                       core CredentialManager API + UI
-    //   - credentials-play-services-auth:    Google-specific backing
-    //   - googleid:                          GoogleIdTokenCredential + GetGoogleIdOption
-    //
-    // Versions:
-    //   credentials 1.5.0 is the current stable line (1.3.0+ is the KSP-friendly era).
-    //   googleid 1.1.1 pairs with credentials 1.5.x.
+    // Credential Manager (Google Sign-In / passkeys)
     def credentials_version = "1.5.0"
     implementation "androidx.credentials:credentials:$credentials_version"
     implementation "androidx.credentials:credentials-play-services-auth:$credentials_version"
     implementation 'com.google.android.libraries.identity.googleid:googleid:1.1.1'
 
+    // Google Play libraries
+    implementation 'com.google.android.play:app-update:2.1.0'
+    implementation 'com.google.android.play:review:2.0.1'
+    implementation 'com.android.installreferrer:installreferrer:2.2'
+
+    // Firebase Cloud Messaging
+    implementation platform('com.google.firebase:firebase-bom:35.1.0')
+    implementation 'com.google.firebase:firebase-messaging'
+
+    // Testing
     testImplementation "junit:junit:$junitVersion"
     androidTestImplementation "androidx.test.ext:junit:$androidxJunitVersion"
     androidTestImplementation "androidx.test.espresso:espresso-core:$androidxEspressoCoreVersion"
     androidTestImplementation composeBom
     androidTestImplementation 'androidx.compose.ui:ui-test-junit4'
     debugImplementation 'androidx.compose.ui:ui-test-manifest'
-
-    // Google Play In-App Updates (Flexible + Immediate)
-    implementation 'com.google.android.play:app-update:2.1.0'
-
-    // Google Play In-App Review API
-    implementation 'com.google.android.play:review:2.0.1'
-
-    // Google Play Install Referrer (deferred deep links)
-    implementation "com.android.installreferrer:installreferrer:2.2"
-
-    // Firebase Cloud Messaging
-    implementation platform('com.google.firebase:firebase-bom:35.1.0')
-    implementation 'com.google.firebase:firebase-messaging'
 }
 
-// CHANGED: removed `apply from: 'capacitor.build.gradle'`
-// That file was deleted in commit 9e80cce. Leaving this line broke the build.
-
-try {
-    def servicesJSON = file('google-services.json')
-    if (servicesJSON.text) {
-        apply plugin: 'com.google.gms.google-services'
-    }
-} catch(Exception e) {
-    logger.info("google-services.json not found, google-services plugin not applied. Push Notifications won't work")
+def servicesJson = file('google-services.json')
+if (servicesJson.exists() && servicesJson.text.trim()) {
+    apply plugin: 'com.google.gms.google-services'
+} else {
+    logger.warn("google-services.json not found or empty — skipping google-services plugin. FCM push notifications will not work.")
 }
