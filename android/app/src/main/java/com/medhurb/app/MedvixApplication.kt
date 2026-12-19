@@ -3,14 +3,15 @@ package com.medhurb.app
 import android.app.Application
 import android.content.Context
 import com.medhurb.app.app.MedvixAppCoordinator
+import com.medhurb.app.core.events.AppEvent
 import com.medhurb.app.core.events.AppEventBus
 import com.medhurb.app.core.network.ConvexClient
 import com.medhurb.app.core.network.NetworkMonitor
 import com.medhurb.app.core.security.DeviceIntegrity
 import com.medhurb.app.core.time.MonotonicClock
-import com.medhurb.app.data.local.storage.StorageLayout
 import com.medhurb.app.data.local.MedVixDatabase
 import com.medhurb.app.data.local.prefs.AppPreferences
+import com.medhurb.app.data.local.storage.StorageLayout
 import com.medhurb.app.data.repository.AccountRepository
 import com.medhurb.app.data.repository.AnalyticsRepository
 import com.medhurb.app.data.repository.BillingRepository
@@ -31,11 +32,10 @@ import com.medhurb.app.system.update.PlayUpdateManager
  * ============================================================================
  * MedvixApplication — Native Process Entry Point & Dependency Registry
  * ============================================================================
- * Replaces all Capacitor plugin bootstrapping. Instantiates and interconnects
- * every native repository, domain engine, database, and system manager once per
- * process so [MainActivity], [MedvixPdfActivity], [MedVixFirebaseMessagingService],
- * [MedVixBootReceiver], and [MedVixNotificationReceiver] share one single source
- * of truth.
+ * Instantiates and interconnects every native repository, domain engine,
+ * database, and system manager once per process so [MainActivity],
+ * [MedvixPdfActivity], [MedVixFirebaseMessagingService], [MedVixBootReceiver],
+ * and [MedVixNotificationReceiver] share one single source of truth.
  */
 class MedvixApplication : Application() {
 
@@ -49,7 +49,7 @@ class MedvixApplication : Application() {
 
         // Ensure Android 8+ notification channels exist immediately at process start
         // so background FCM pushes or alarm reminders never drop on uninitialized channels.
-        container.notificationHelper.createNotificationChannels()
+        NotificationHelper.createNotificationChannels(applicationContext)
 
         // Wire high/critical foreground polling alerts to native Android status-bar alerts
         container.notificationRepository.onHighPriorityAlert = { item ->
@@ -81,86 +81,75 @@ class MedvixApplication : Application() {
 }
 
 /**
- * Strongly-typed dependency graph interconnecting Batches 1–8 and Files 1–5.
+ * Strongly-typed dependency graph wired to checked-in constructors and singletons.
  */
 class MedvixAppContainer(
     val appContext: Context
 ) {
-    // ── Batch 1: Core Security, Network & Event Bus ─────────────────────────
-    val appEventBus = AppEventBus()
-    val appPreferences = AppPreferences(appContext)
+    // ── Core Security, Network & Event Bus ──────────────────────────────────
+    val appEventBus: AppEventBus = AppEventBus
+    val appPreferences: AppPreferences = AppPreferences.getInstance(appContext)
     val networkMonitor = NetworkMonitor(appContext)
     val deviceIntegrity = DeviceIntegrity(appContext, appPreferences)
-    val monotonicClock = MonotonicClock(appPreferences, appEventBus)
+    val monotonicClock = MonotonicClock(
+        context = appContext,
+        convexUrl = BuildConfig.CONVEX_URL,
+        onTamperDetected = {
+            appEventBus.emit(AppEvent.TimeTamperDetected())
+        }
+    )
     val convexClient = ConvexClient(
         baseUrl = BuildConfig.CONVEX_URL,
         networkMonitor = networkMonitor
     )
 
-    // ── Batch 2: Encrypted Room Database, Storage Layout & Sync Manager ─────
+    // ── Encrypted Room Database & Storage Layout ────────────────────────────
     val database: MedVixDatabase = MedVixDatabase.getInstance(appContext)
-    val storageLayout = StorageLayout(appContext, appPreferences)
+    val storageLayout: StorageLayout = StorageLayout
 
-    // ── Batch 3: Auth, User Profile & Billing (M-Pesa + Play Billing) ───────
-    val accountRepository = AccountRepository(
-        convexClient = convexClient,
-        userDao = database.userDao(),
-        appPreferences = appPreferences,
-        deviceIntegrity = deviceIntegrity,
-        appEventBus = appEventBus
+    // ── Auth, User Profile & Billing (M-Pesa + Play Billing) ────────────────
+    val accountRepository: AccountRepository = AccountRepository.getInstance(appContext)
+    val billingRepository: BillingRepository = BillingRepository.getInstance(appContext)
+
+    // ── Offline Sync (must initialize before AnalyticsRepository) ───────────
+    val syncManager: SyncManager = SyncManager.initialize(
+        context = appContext,
+        convexUrl = BuildConfig.CONVEX_URL,
+        tokenProvider = accountRepository
     )
 
-    val billingRepository = BillingRepository(
-        appContext = appContext,
-        convexClient = convexClient,
-        subscriptionDao = database.subscriptionDao(),
-        appPreferences = appPreferences,
-        accountRepository = accountRepository,
-        deviceIntegrity = deviceIntegrity,
-        networkMonitor = networkMonitor
-    )
-
-    // ── Batch 4: Analytics, Performance Rating & Referrals ──────────────────
+    // ── Analytics, Performance Rating & Referrals ───────────────────────────
     val medVixEngine = MedVixEngine()
     val performanceRatingEngine = PerformanceRatingEngine()
 
     val analyticsRepository = AnalyticsRepository(
-        convexClient = convexClient,
+        examDao = database.examDao(),
+        userDao = database.userDao(),
         analyticsDao = database.analyticsDao(),
-        accountRepository = accountRepository,
+        appPreferences = appPreferences,
+        syncManager = syncManager,
         networkMonitor = networkMonitor,
-        medVixEngine = medVixEngine,
         ratingEngine = performanceRatingEngine
     )
 
     val referralRepository = ReferralRepository(
-        convexClient = convexClient,
+        context = appContext,
         appPreferences = appPreferences,
         accountRepository = accountRepository,
-        networkMonitor = networkMonitor
+        networkMonitor = networkMonitor,
+        convexUrl = BuildConfig.CONVEX_URL
     )
 
-    // ── Batch 5: Question Bank & Offline Sync ───────────────────────────────
+    // ── Question Bank ───────────────────────────────────────────────────────
     val questionRepository = QuestionRepository(
-        convexClient = convexClient,
+        context = appContext,
         questionDao = database.questionDao(),
-        appPreferences = appPreferences,
-        accountRepository = accountRepository,
-        networkMonitor = networkMonitor
+        fileMetaDao = database.fileMetaDao(),
+        analyticsDao = database.analyticsDao(),
+        analyticsRepository = analyticsRepository
     )
 
-    val syncManager = SyncManager(
-        convexClient = convexClient,
-        database = database,
-        appPreferences = appPreferences,
-        accountRepository = accountRepository,
-        billingRepository = billingRepository,
-        questionRepository = questionRepository,
-        analyticsRepository = analyticsRepository,
-        networkMonitor = networkMonitor
-    )
-
-    // ── Batch 6: Resource Library & Native Document Vault ───────────────────
+    // ── Resource Library & Native Document Vault ────────────────────────────
     val resourceRepository = ResourceRepository(
         context = appContext,
         convexClient = convexClient,
@@ -183,7 +172,7 @@ class MedvixAppContainer(
         appEventBus = appEventBus
     )
 
-    // ── Batch 8 & Files 2–4: Play Updates, Play Review & Notifications ──────
+    // ── Play Updates, Play Review & Notifications ───────────────────────────
     val playUpdateManager = PlayUpdateManager(appContext)
     val playReviewManager = PlayReviewManager(appContext, appPreferences)
     val notificationHelper = NotificationHelper(appContext)
@@ -198,7 +187,7 @@ class MedvixAppContainer(
         appEventBus = appEventBus
     )
 
-    // ── File 5: Master App Lifecycle & Bootstrap Coordinator ────────────────
+    // ── Master App Lifecycle & Bootstrap Coordinator ────────────────────────
     val coordinator = MedvixAppCoordinator(
         context = appContext,
         database = database,

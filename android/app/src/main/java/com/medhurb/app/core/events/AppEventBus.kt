@@ -45,21 +45,29 @@ object AppEventBus {
 
 /**
  * Strongly-typed application events replacing string event names across MedVix.
- * Add new domain events here as we extract Batches 2–8.
  */
 sealed interface AppEvent {
-    // Security & Time (Batch 1)
+    // Security & Time
     data class TimeTamperDetected(val driftMs: Long = 0L) : AppEvent
     data class AccountLocked(val reason: String) : AppEvent
     data object SessionExpired : AppEvent
+    data object ForceLogout : AppEvent
     data object DeviceMismatchWarning : AppEvent
 
-    // Network & Sync (Batch 2)
+    // Network & Sync
     data class ConnectivityChanged(val isOnline: Boolean) : AppEvent
     data object SyncCompleted : AppEvent
 
-    // Account & Billing (Batch 3)
+    // Account & Billing
     data object UserLoggedIn : AppEvent
     data object UserLoggedOut : AppEvent
     data object SubscriptionUpdated : AppEvent
+
+    // Exams, Resources, Viewer & Notifications
+    data class ExamCompleted(
+        val examId: String,
+        val subject: String,
+        val scorePercentage: Double
+    ) : AppEvent
+    data class NewNotifications(val count: Int = 1) : AppEvent
 }
